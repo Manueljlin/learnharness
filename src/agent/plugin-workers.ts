@@ -12,7 +12,7 @@ import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { runSubagent } from "./subagents/pi-run.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
-import type { RunAcpBinary } from "./antigravity/acp-agent.ts";
+import type { RunAcpBinary } from "./acp/acp-agent.ts";
 
 /** Host observability only: never project prompts, inputs, transcripts or results. */
 export type PluginWorkerActivityMetadata = Pick<PluginTaskRecord,

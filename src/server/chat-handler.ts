@@ -42,7 +42,7 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
-import { closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
+import { closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/acp/acp-agent.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,

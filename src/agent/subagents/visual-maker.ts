@@ -7,7 +7,7 @@ import { processImage, type ProcessImageResult } from "../image-processing/index
 import { Type } from "typebox";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
-import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../acp/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";

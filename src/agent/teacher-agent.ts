@@ -1,6 +1,6 @@
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
-import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
+import type { AcpFrontendOptions } from "./acp/acp-agent.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { createAppAgent } from "../app-agent.ts";
-import type { RunAcpBinary } from "../antigravity/acp-agent.ts";
+import type { RunAcpBinary } from "../acp/acp-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";

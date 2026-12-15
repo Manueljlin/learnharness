@@ -6,7 +6,7 @@ import type { AgentTool, AgentToolCallOutcome, AgentToolUpdateCallback } from "@
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
-import { createDirectMcpServer, type DirectMcpCallbacks, type DirectMcpServer } from "../src/agent/antigravity/mcp-server.ts";
+import { createDirectMcpServer, type DirectMcpCallbacks, type DirectMcpServer } from "../src/agent/acp/mcp-server.ts";
 
 function deferred() {
 	let resolve!: () => void;

@@ -2,7 +2,7 @@ import { retryDrops } from "../core/input-events.ts";
 import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
-import { buildAcpPromptBlocks } from "../agent/antigravity/acp-agent.ts";
+import { buildAcpPromptBlocks } from "../agent/acp/acp-agent.ts";
 import { asAgentMessages } from "../core/native-messages.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 

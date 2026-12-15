@@ -1,6 +1,6 @@
 import { Agent, type AgentOptions } from "@earendil-works/pi-agent-core";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
-import { createAcpFrontendAgent, type AcpFrontendOptions } from "./antigravity/acp-agent.ts";
+import { createAcpFrontendAgent, type AcpFrontendOptions } from "./acp/acp-agent.ts";
 
 /** Construct the runtime before binding application observers or queue owners.
  * The same public Pi Agent hooks (request preparation, tool policies, turn

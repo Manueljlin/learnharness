@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix } from "../agent/acp/acp-agent.ts";
 import { sameAntigravityResume, type StoredChatRecord } from "../core/antigravity-resume.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../core/contracts/antigravity.ts";
 import { nativePoseSources, type LhMessage } from "../core/native-messages.ts";

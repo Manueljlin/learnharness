@@ -15,7 +15,7 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
-import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
+import { closeLiveAcpSession } from "../agent/acp/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
 /**

@@ -5,10 +5,10 @@ import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
-import { AcpClient } from "./acp-client.ts";
+import { AcpClient } from "../acp/acp-client.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
-import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "./model-selection.ts";
+import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "../acp/model-selection.ts";
 
 const CATALOG_KEY = Symbol.for("lh.antigravity.models");
 const ADMISSION_KEY = Symbol.for("lh.antigravity.runtime-admission");

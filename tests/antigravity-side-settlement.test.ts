@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
-import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import type { RunAcpBinary } from "../src/agent/acp/acp-agent.ts";
 import { withHeldChatRename } from "./helpers/held-chat-rename.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-side-settle-"));
@@ -22,7 +22,7 @@ const { createSideChatService, sideChats } = await import("../src/server/side-ch
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
-const { createAssistantSnapshot } = await import("../src/agent/antigravity/acp-agent.ts");
+const { createAssistantSnapshot } = await import("../src/agent/acp/acp-agent.ts");
 const { newUserMessage } = await import("../src/core/native-messages.ts");
 const { newCompactionMarker } = await import("../src/core/compaction.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");

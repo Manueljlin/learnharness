@@ -4,12 +4,12 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
-import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/acp/acp-agent.ts";
+import { AcpClient } from "../src/agent/acp/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
-import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "../src/agent/antigravity/transcript.ts";
+import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "../src/agent/acp/transcript.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
 test("resolveAntigravityBinary finds agy.exe in Windows LOCALAPPDATA\\agy\\bin", () => {

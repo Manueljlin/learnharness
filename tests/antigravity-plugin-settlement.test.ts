@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Type } from "typebox";
-import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import type { RunAcpBinary } from "../src/agent/acp/acp-agent.ts";
 import type { PluginAgentSnapshot } from "../src/core/plugin-agents.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-plugin-settlement-"));

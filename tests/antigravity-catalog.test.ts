@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
-import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/antigravity/model-selection.ts";
+import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/acp/model-selection.ts";
 import { surveyAntigravityModels, antigravityModels, probeAntigravityModels, AntigravityCatalogRetirementError } from "../src/agent/antigravity/catalog.ts";
 import { assertAntigravityRuntime, inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";

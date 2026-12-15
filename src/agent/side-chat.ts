@@ -26,8 +26,8 @@ import { backgroundCaptureStream, createBackgroundCapture } from "./background-c
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
-import type { AcpFrontendOptions, RunAcpBinary } from "./antigravity/acp-agent.ts";
-import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./antigravity/handoff.ts";
+import type { AcpFrontendOptions, RunAcpBinary } from "./acp/acp-agent.ts";
+import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./acp/handoff.ts";
 import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";

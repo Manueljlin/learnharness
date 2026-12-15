@@ -80,7 +80,7 @@ const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversation
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { graphStore } = await import("../src/store/graph.ts");
-const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
+const { closeLiveAcpSession } = await import("../src/agent/acp/acp-agent.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 const { POST: postChat } = await import("../app/api/chat/route.ts");

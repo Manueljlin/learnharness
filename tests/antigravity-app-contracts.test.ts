@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import type { RunAcpBinary } from "../src/agent/acp/acp-agent.ts";
 import type { PluginAgentSnapshot } from "../src/core/plugin-agents.ts";
 import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
 
@@ -28,7 +28,7 @@ const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
 const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
-const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");
+const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot, verifyAcpResumePrefix } = await import("../src/agent/acp/acp-agent.ts");
 const { preparePluginQuestionAnswer, preparePluginQuestionDismissal } = await import("../src/server/plugin-questions.ts");
 const { PATHS } = await import("../config.ts");
 const { danglingQuestionOf, newUserMessage, newPlanBlockMessage, pendingPluginQuestionOf, toLlmMessages } = await import("../src/core/native-messages.ts");

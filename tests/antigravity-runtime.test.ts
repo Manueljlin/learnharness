@@ -12,9 +12,9 @@ import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
-import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/acp/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
-import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { AcpClient } from "../src/agent/acp/acp-client.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 
 

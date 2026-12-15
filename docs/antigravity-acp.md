@@ -19,7 +19,7 @@ The runtime integrates with Google Antigravity strictly as a **third-party ACP (
 
 ## 2. Exact Runtime Behavior
 
-### Process Launch (`src/agent/antigravity/acp-agent.ts`)
+### Process Launch (`src/agent/acp/acp-agent.ts`)
 * **Executable discovery (`src/agent/antigravity/binary.ts`):** Locates `agy.exe` (Windows) or `agy` (POSIX) on `PATH` or standard install directories (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). Direct `spawn()` with no shell (`windowsHide: true`).
 * **Exact command & flags:**
   ```text
@@ -36,7 +36,7 @@ The runtime integrates with Google Antigravity strictly as a **third-party ACP (
 * **Installation gate (`src/agent/antigravity/installation.ts`):** Settings → Providers → External CLI checks `agy --version` (5s timeout). Minimum required version: `1.5.28`, with explicit eager loading of the LearnHarness MCP server. The version command's observed bare output line is parsed separately from the strict semantic version in `initialize.agentInfo.version`; unidentifiable, malformed or older runtimes (including `1.5.28-rc.1`) cannot create a session. Normal semantic-version ordering applies: newer versions above the supported minimum, including `1.5.29-rc.1`, are admitted but not individually proven.
 * **Catalog discovery (`src/agent/antigravity/catalog.ts`):** Opt-in only. A disposable scratch-directory ACP session with no tools reads the signed-in CLI's model and thinking-level configuration options. A bounded survey selects the offered models to learn each model's own effort choices. No `authenticate` or `session/prompt` is sent, and the app does not inspect Antigravity credential files. The discovered models exist only in memory, cached for five minutes (failed checks for 15 seconds); **Check again** explicitly refreshes. Version and catalog checks disable CLI auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). The shared picker GET never waits for Antigravity: an opted-in cold-start read can request the dedicated status check independently, then refresh model choices once. A saved native task also prepares its catalog at admission. Offers require a supported installation, successful metadata discovery, acknowledgement of `session/close` when advertised, and bounded retirement of the launched process (its owned process group on POSIX). Unconfirmed retirement discards the offers and retains the scratch directory rather than removing it under a possible writer. Neither successful discovery nor an installed version establishes quota, inference success, or confinement of native tools.
 
-### ACP Wire Protocol (`src/agent/antigravity/acp-client.ts`)
+### ACP Wire Protocol (`src/agent/acp/acp-client.ts`)
 LearnHarness speaks standard ACP JSON-RPC 2.0 over `stdin`/`stdout`:
 1. `initialize` (`protocolVersion: 1`, `clientInfo: { name: "learnharness", version }`)
 2. `session/new` or verified `session/resume` (`cwd`, `mcpServers: [learnharnessMcpConfig]`, `_meta.antigravity.systemPrompt.append` and, for tool-bearing sessions, `_meta.antigravity.eagerMcpServers: ["learnharness"]`; resume also takes the saved session ID)
@@ -46,7 +46,7 @@ LearnHarness speaks standard ACP JSON-RPC 2.0 over `stdin`/`stdout`:
 
 As `agy acp` runs its own loop, LearnHarness subscribes to `session/update` notifications (`agent_thought_chunk`, `agent_message_chunk`, `usage_update`) and renders them onto LearnHarness's UI SSE stream. On runtimes supporting native mid-turn steering, a second `session/prompt` sends the new input. The host does not assume internal inference-step boundaries are observable. A main tutoring or practice turn that finishes without visible reply text or an admitted LearnHarness tool call reports an error rather than a successful empty turn. An answer already submitted to a posed question stays saved, but such a failed turn publishes no continuation reference and is not automatically replayed. The ACP `usage_update.used` and `size` reports describe occupancy and context budget, respectively; cumulative prompt usage is retained separately for accounting. Native occupancy and window reports apply only on the Antigravity route. After switching providers, LearnHarness uses the ordinary history estimator and context meter again, even before the next reply.
 
-### Direct-Execution MCP Server (`src/agent/antigravity/mcp-server.ts`)
+### Direct-Execution MCP Server (`src/agent/acp/mcp-server.ts`)
 * Bound exclusively to `127.0.0.1:0` (loopback only, never exposed to the network).
 * Authenticated with a private per-server `Authorization: Bearer <64-hex-char random token>` header using constant-time comparison (`timingSafeEqual`); foreign browser origins are rejected.
 * Handles standard MCP JSON-RPC 2.0 methods (`initialize`, `ping`, `tools/list`, `tools/call`). A tool-bearing turn cannot dispatch its prompt until a successful authenticated `tools/list` response for the exact current registry has finished. An authenticated premature `tools/call` latches setup failure even if a later tool-list request succeeds. Discovery requests outside the MCP endpoint perform no actions.
@@ -64,9 +64,9 @@ Antigravity model metadata is not registered as a Pi stream provider. The generi
 
 | Pattern | Status in This Fork | Evidence |
 | :--- | :--- | :--- |
-| Running unmodified `agy` binary via native ACP interface | **Yes** | `src/agent/antigravity/acp-agent.ts`, `acp-client.ts` |
+| Running unmodified `agy` binary via native ACP interface | **Yes** | `src/agent/acp/acp-agent.ts`, `acp-client.ts` |
 | Wrapping `agy` with a third-party UI via ACP | **Yes** | `src/server/chat-handler.ts` (`createAcpFrontendAgent`) |
-| Providing domain tools via a standard MCP server | **Yes; live tutoring and question continuation verified on supported minimum 1.5.28** | `src/agent/antigravity/mcp-server.ts` |
+| Providing domain tools via a standard MCP server | **Yes; live tutoring and question continuation verified on supported minimum 1.5.28** | `src/agent/acp/mcp-server.ts` |
 | Extracting, reading, storing, or staging OAuth tokens/grants | **No (Never)** | No credential/OAuth code anywhere in `src/agent/antigravity/` |
 | Reverse-engineering internal Google/Cloud Code endpoints | **No (Never)** | Communicates only with local `agy acp --stdio` |
 | Driving an external agent's tool loop through a paused MCP bridge or raw inference API | **No** | MCP executes tools directly; no Pi stream registration; generic plugin raw inference refuses AGY |
@@ -87,15 +87,15 @@ A historical standalone check on 1.5.25 confirmed that the default native agent 
 * `src/agent/antigravity/installation.ts` — Version and ACP runtime identity checks
 * `src/agent/antigravity/provider.ts` — Fail-closed guard against raw Pi streams; Antigravity metadata is resolved separately for managed ACP tasks, with no Pi provider registration
 * `src/agent/antigravity/catalog.ts` — Prompt-free metadata discovery and in-memory catalog
-* `src/agent/antigravity/model-selection.ts` — Advertised model, effort and permission mode selection
-* `src/agent/antigravity/acp-client.ts` — Standard ACP JSON-RPC 2.0 stdio client
-* `src/agent/antigravity/diagnostics.ts` — Opt-in sanitized aggregate observations
-* `src/agent/antigravity/mcp-server.ts` — Direct-execution loopback MCP server
-* `src/agent/antigravity/acp-agent.ts` — Native ACP frontend adapter and session synchronization
+* `src/agent/acp/model-selection.ts` — Advertised model, effort and permission mode selection
+* `src/agent/acp/acp-client.ts` — Standard ACP JSON-RPC 2.0 stdio client
+* `src/agent/acp/diagnostics.ts` — Opt-in sanitized aggregate observations
+* `src/agent/acp/mcp-server.ts` — Direct-execution loopback MCP server
+* `src/agent/acp/acp-agent.ts` — Native ACP frontend adapter and session synchronization
 * `src/agent/app-agent.ts` — App agent factory selecting the correct loop before observers bind
 * `src/core/antigravity-resume.ts` — Local native session resume reference
 * `src/store/chats.ts` — Durable resume reference invalidation and settlement
-* `src/agent/antigravity/transcript.ts` — Message/image to ACP `ContentBlock[]` converter
+* `src/agent/acp/transcript.ts` — Message/image to ACP `ContentBlock[]` converter
 * `src/server/antigravity-config.ts` — Opt-in gate and bounded catalog refresh/cache
 * `src/server/antigravity.ts` & `app/api/antigravity/route.ts` — Same-origin installation and catalog status endpoint
 * `components/settings/antigravity-status.tsx` — Settings → Providers → External CLI toggle & status UI
