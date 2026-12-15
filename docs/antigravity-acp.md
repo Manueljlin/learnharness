@@ -81,12 +81,16 @@ A historical standalone check on 1.5.25 confirmed that the default native agent 
 ## 4. File Inventory (`feat/antigravity-acp`)
 
 ### New Files
-* `src/core/contracts/antigravity.ts` — Provider ID (`"antigravity"`), minimum CLI version (`1.5.28`), and status type
-* `src/agent/antigravity/constants.ts` — API ID (`"antigravity-acp"`) and error messages
+* `src/core/contracts/antigravity.ts` — Provider ID (`"antigravity"`), API ID (`"antigravity-acp"`), minimum CLI version (`1.5.28`), status type, and the client-safe ACP contract holding saved error text and ids
+* `src/agent/antigravity/constants.ts` — Error messages
+* `src/agent/antigravity/adapter.ts` — Antigravity's `AcpAgentAdapter`: launch arguments, runtime identity check, session `_meta`, tool naming and permission identity
 * `src/agent/antigravity/binary.ts` — Local `agy` binary discovery
 * `src/agent/antigravity/installation.ts` — Version and ACP runtime identity checks
 * `src/agent/antigravity/provider.ts` — Fail-closed guard against raw Pi streams; Antigravity metadata is resolved separately for managed ACP tasks, with no Pi provider registration
-* `src/agent/antigravity/catalog.ts` — Prompt-free metadata discovery and in-memory catalog
+* `src/agent/antigravity/catalog.ts` — Antigravity model offers and in-memory catalog
+* `src/agent/acp/catalog.ts` — Prompt-free metadata discovery process lifecycle shared by ACP adapters
+* `src/agent/acp/adapter.ts` & `src/agent/acp/registry.ts` — Adapter interface and server-side registry
+* `src/core/contracts/acp.ts` — Client-safe ACP provider list and contracts (`isAcpProvider`)
 * `src/agent/acp/model-selection.ts` — Advertised model, effort and permission mode selection
 * `src/agent/acp/acp-client.ts` — Standard ACP JSON-RPC 2.0 stdio client
 * `src/agent/acp/diagnostics.ts` — Opt-in sanitized aggregate observations
