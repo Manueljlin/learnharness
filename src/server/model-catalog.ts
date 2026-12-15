@@ -62,6 +62,7 @@ import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable, antigravityCatalogError, antigravityDiscoveryNeeded, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { antigravityModel, antigravityModels } from "../agent/antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
+import { isAcpProvider } from "../core/contracts/acp.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
@@ -191,14 +192,14 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		cost: model.provider === CLAUDE_CODE_PROVIDER || isAcpProvider(model.provider) || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
+		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || isAcpProvider(model.provider) ? null : model.contextWindow,
+		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || isAcpProvider(model.provider) ? null : model.maxTokens,
 	};
 }
 
@@ -214,7 +215,7 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || provider.id === ANTIGRAVITY_PROVIDER) continue;
+		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || isAcpProvider(provider.id)) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}

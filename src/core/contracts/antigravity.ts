@@ -1,4 +1,8 @@
+import type { AcpProviderContract } from "./acp-provider.ts";
+
 export const ANTIGRAVITY_PROVIDER = "antigravity";
+/** Pi API id saved on Antigravity assistant messages. */
+export const ANTIGRAVITY_API = "antigravity-acp";
 
 /** Host-generated terminal errors for a particular historical native pose.
  * They are ordinary error snapshots, not learner answers or dismissals. */
@@ -26,3 +30,16 @@ export interface AntigravityStatus {
 
 // Minimum supported native default-agent ACP build with HTTP MCP and native resume.
 export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.28";
+
+/** Antigravity's client-safe ACP facts. Every string and id here is saved in
+ * existing chats; changing one stops old records from being recognized. */
+export const ANTIGRAVITY_ACP_CONTRACT: AcpProviderContract = {
+	provider: ANTIGRAVITY_PROVIDER,
+	api: ANTIGRAVITY_API,
+	label: "Antigravity",
+	poseUnsynchronized: ANTIGRAVITY_POSE_UNSYNCHRONIZED,
+	poseErrorMessages: [ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE],
+	poseErrorId: antigravityPoseErrorId,
+	continuationUnsynchronized: "Antigravity finished, but its native continuation is not synchronized. It cannot be safely resumed.",
+	sideContinuationErrors: [ANTIGRAVITY_SIDE_UNSYNCHRONIZED, ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE],
+};

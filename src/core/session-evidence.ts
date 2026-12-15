@@ -1,6 +1,6 @@
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord } from "./contracts/chat.ts";
-import { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } from "./contracts/antigravity.ts";
+import { acpContractFor, isAcpProvider } from "./contracts/acp.ts";
 import {
 	nativePoseBlocked, pluginQuestionResultMatches, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL,
 	SEND_TO_USER_TOOL, sendToUserText, type LhMessage,
@@ -253,8 +253,9 @@ function cleanCall(call: CallOccurrence, nativeErrors: ReadonlyMap<string, { eve
 	const { owner, block, result, position } = call;
 	if (owner.stopReason === "aborted" || owner.stopReason === "error" || owner.stopReason === "pending" ||
 		(owner.stopReason === "length" && !result) || block.argumentsError) return false;
-	if (owner.provider !== ANTIGRAVITY_PROVIDER) return true;
-	const terminal = nativeErrors.get(antigravityPoseErrorId(owner.id));
+	const contract = acpContractFor(owner.provider);
+	if (!contract) return true;
+	const terminal = nativeErrors.get(contract.poseErrorId(owner.id));
 	return !terminal || terminal.index <= position.messageIndex || !nativePoseBlocked(owner, [terminal.event]);
 }
 
@@ -288,7 +289,7 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 	const byOwner = occurrences(messages);
 	const nativeErrors = new Map<string, { event: LhMessage; index: number }>();
 	for (const [index, event] of messages.entries()) {
-		if (event.role === "assistant" && event.provider === ANTIGRAVITY_PROVIDER && event.stopReason === "error") nativeErrors.set(event.id, { event, index });
+		if (event.role === "assistant" && isAcpProvider(event.provider) && event.stopReason === "error") nativeErrors.set(event.id, { event, index });
 	}
 	const events: SessionEvidenceEvent[] = [];
 	const resultEvents = new Map<number, SessionEvidenceEvent>();

@@ -2,7 +2,6 @@ import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-age
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
-import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { createAppAgent } from "../app-agent.ts";
 import type { RunAcpBinary } from "../acp/acp-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
@@ -10,6 +9,7 @@ import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import type { ModelRole } from "../../../config.ts";
+import { isAcpProvider } from "../../core/contracts/acp.ts";
 
 /**
  * The shared sub-agent runner (docs/archive/pi-engine-swap.md §6): one helper every
@@ -88,7 +88,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
-	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const nativeAcp = isAcpProvider(engine.model.provider);
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.

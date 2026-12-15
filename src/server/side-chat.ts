@@ -17,7 +17,6 @@ import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
-import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/acp/acp-agent.ts";
@@ -26,6 +25,7 @@ import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { isAcpProvider } from "../core/contracts/acp.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -83,7 +83,7 @@ function withNativeSideSettlementError(thread: SideChatThread): SideChatThread {
 
 function cachedNativeSideEngine(record: ChatRecord): CachedSideEngine {
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
-	if (spec?.provider !== ANTIGRAVITY_PROVIDER) return null;
+	if (!spec || !isAcpProvider(spec.provider)) return null;
 	try { return piEngineForSpec(spec); }
 	catch { return "metadata-unavailable"; }
 }
@@ -120,7 +120,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	function selectionStillCurrent(record: ChatRecord, engine: SideEngine): boolean {
 		if (!deps.cachedEngineFor) return true; // injected transport's own selection gate
 		const selected = deps.cachedEngineFor(record);
-		return !!selected && selected !== "metadata-unavailable" && selected.model.provider === ANTIGRAVITY_PROVIDER && selected.model.id === engine.model.id && selected.level === engine.level;
+		return !!selected && selected !== "metadata-unavailable" && isAcpProvider(selected.model.provider) && selected.model.id === engine.model.id && selected.level === engine.level;
 	}
 	function saveNativeSideSettlementError(chatId: string, thread: SideChatThread, unavailable: SideChatThread): boolean {
 		try {
@@ -251,7 +251,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			thread = { ...target, open: true, messages: [...target.messages, question] };
 			modelThread = thread;
 		}
-		const native = engine.model.provider === ANTIGRAVITY_PROVIDER;
+		const native = isAcpProvider(engine.model.provider);
 		const writeOptions = native ? { nativeSettlement: true } : undefined;
 		const reference = native ? deps.chatStore.getSideAntigravityResume(chatId, thread.id) : undefined;
 		const inputStart = thread.messages.findLastIndex(message => message.role === "user");
@@ -266,7 +266,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const estimatedTokens = Math.ceil((instructions.length + turns.reduce((sum, turn) => sum + turn.text.length, 0)) / 4);
 		// A fresh native task has no session-reported capacity yet; its
 		// catalogue placeholder is not a context measurement.
-		if (engine.model.provider !== ANTIGRAVITY_PROVIDER && engine.model.contextWindow > 0 && estimatedTokens > Math.max(1, engine.model.contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens))) {
+		if (!isAcpProvider(engine.model.provider) && engine.model.contextWindow > 0 && estimatedTokens > Math.max(1, engine.model.contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens))) {
 			return Response.json({ error: "This side conversation and lesson exceed the selected model's context window. Select a model with a larger context window." }, { status: 400 });
 		}
 		const stored = deps.chatStore.updateSideChats(chatId, (current) => current.some((entry) => entry.id === thread.id)
@@ -416,7 +416,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
-	if (isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
+	if (isSubscriptionProvider(spec.provider) || isAcpProvider(spec.provider)) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {
 		let denied = false;

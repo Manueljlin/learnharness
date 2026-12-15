@@ -5,7 +5,6 @@ import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, ty
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
-import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { rejectAntigravityStream } from "../agent/antigravity/provider.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
@@ -14,6 +13,7 @@ import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
+import { isAcpProvider, acpContractFor } from "../core/contracts/acp.ts";
 
 /** Complete dependency seam for off-network tests; production defaults are lazy
  * so supplying it never initializes host stores, accounts, or model collections. */
@@ -89,7 +89,7 @@ export function createPluginInference(
 		if (injected) return Promise.resolve(injected);
 		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
 			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
-			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER ? catalog.refreshConnectionCatalog(provider) : undefined,
+			prepareModel: (provider) => isAcpProvider(provider) ? catalog.refreshConnectionCatalog(provider) : undefined,
 		}));
 	};
 	const catalog = async (caller = signal) => {
@@ -133,8 +133,8 @@ export function createPluginInference(
 		// Native ACP owns generation controls. A managed task may select its
 		// model/thinking level, but unsupported raw transport controls must
 		// not silently appear to work or reopen a generic inference route.
-		if (spec.provider === ANTIGRAVITY_PROVIDER) {
-			if (Object.keys(boundOptions).some(key => key !== "reasoning")) throw new Error("Antigravity managed tasks support model selection and thinking level, not raw inference options.");
+		if (isAcpProvider(spec.provider)) {
+			if (Object.keys(boundOptions).some(key => key !== "reasoning")) throw new Error(`${acpContractFor(spec.provider)?.label} managed tasks support model selection and thinking level, not raw inference options.`);
 			return { model: base.model, level: base.level, streamFn: rejectAntigravityStream };
 		}
 		return { model: base.model, level: base.level, streamFn: (_model, context, runtime) => {
@@ -212,7 +212,7 @@ export function createPluginInference(
 		const options = optionsFor(request.options), model = modelSpec(request.model), purpose = purposeOf(request.purpose);
 		// ACP is a native agent connection, not a raw model backend. Refuse
 		// before catalog discovery or engine construction can touch the CLI.
-		if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
+		if (isAcpProvider(model.provider)) throw new Error(`${acpContractFor(model.provider)?.label} (ACP) is not available for raw plugin inference (stream/complete).`);
 		const engine = await bounded(engineFor(model, purpose), combined);
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 		// One-shot calls have no saved conversation. Own one routing identity per

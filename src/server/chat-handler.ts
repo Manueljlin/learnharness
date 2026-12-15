@@ -41,7 +41,6 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/acp/acp-agent.ts";
 import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
@@ -82,6 +81,7 @@ import {
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
+import { isAcpProvider } from "../core/contracts/acp.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -105,7 +105,7 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider));
+	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && !isAcpProvider(provider)) || providerKeyPresent(provider));
 }
 
 function settlementErrorText(error: unknown): string {
@@ -169,8 +169,10 @@ const jobRunner = createJobRunner({
 	// undefined and the runner refuses the spawn honestly.
 	engineFor: (role) =>
 		resolveEngine(role),
-	prepareEngine: (role) => resolveStageProvider(role) === ANTIGRAVITY_PROVIDER
-		? refreshConnectionCatalog(ANTIGRAVITY_PROVIDER) : undefined,
+	prepareEngine: (role) => {
+		const provider = resolveStageProvider(role);
+		return provider && isAcpProvider(provider) ? refreshConnectionCatalog(provider) : undefined;
+	},
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
@@ -196,14 +198,14 @@ export const extraction = createExtractionPipeline({
 		if (providers.some((provider) => !provider)) return undefined;
 		const chatGPT = providers.includes("chatgpt");
 		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
-		const antigravity = providers.includes(ANTIGRAVITY_PROVIDER);
-		if (!chatGPT && !native && !antigravity) return undefined;
+		const acp = [...new Set(providers.filter((provider): provider is string => isAcpProvider(provider)))];
+		if (!chatGPT && !native && !acp.length) return undefined;
 		// Native subscription IDs share one snapshot transport. Refresh only
-		// the selected transports; AGY has its own on-demand local discovery.
+		// the selected transports; each ACP agent has its own on-demand local discovery.
 		return Promise.all([
 			...(chatGPT ? [refreshConnectionCatalog("chatgpt")] : []),
 			...(native ? [refreshConnectionCatalog(native)] : []),
-			...(antigravity ? [refreshConnectionCatalog(ANTIGRAVITY_PROVIDER)] : []),
+			...acp.map((provider) => refreshConnectionCatalog(provider)),
 		]).then(() => undefined);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
@@ -386,7 +388,7 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
-	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
+	if (isSubscriptionProvider(conversation.provider) || isAcpProvider(conversation.provider)) await refreshConnectionCatalog(conversation.provider);
 	const refreshed = stores.chatStore.getChat(chatId);
 	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	const poseError = nativePoseAdmission(refreshed);
@@ -426,7 +428,7 @@ export async function handleChatInput(
 	let compactionEngine: PiEngine;
 	try {
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
+		compactionEngine = isAcpProvider(conversation.provider) ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
@@ -456,7 +458,7 @@ export async function handleChatInput(
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher",
 		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
-	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	const nativeConversation = !buildAgent && isAcpProvider(conversation.provider);
 	const writeOptions = nativeConversation ? { nativeSettlement: true } : undefined;
 	let nativePromptAdmitted = false;
 	const nativeBudget = (messages: readonly LhMessage[]) => {
@@ -479,7 +481,7 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = (conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = (conversation.provider === CLAUDE_CODE_PROVIDER || isAcpProvider(conversation.provider)) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
@@ -708,7 +710,7 @@ export async function handleChatInput(
 	try {
 		// Other providers append to the canonical record without mutating its
 		// native session. Keep the saved hint; AGY re-proves it before reuse.
-		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
+		if (!buildAgent && !isAcpProvider(conversation.provider)) void closeLiveAcpSession(chatId);
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged, writeOptions);
 			inputSaved = true;
@@ -1094,7 +1096,7 @@ export async function handleChatInput(
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
+						if (!spec || isAcpProvider(spec.provider) || !connectionBackgroundAllowed(spec.provider)) return null;
 						let kickEngine: PiEngine;
 						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;

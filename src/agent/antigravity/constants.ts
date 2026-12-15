@@ -1,6 +1,6 @@
 export { ANTIGRAVITY_MINIMUM_VERSION, ANTIGRAVITY_PROVIDER } from "../../core/contracts/antigravity.ts";
 
-export const ANTIGRAVITY_API = "antigravity-acp";
+export { ANTIGRAVITY_API } from "../../core/contracts/antigravity.ts";
 
 export const AntigravityError = {
 	NotInstalled: "agy CLI is not installed or could not be found on PATH",

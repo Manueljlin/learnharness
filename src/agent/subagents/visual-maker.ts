@@ -6,7 +6,6 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
-import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../acp/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
@@ -17,6 +16,7 @@ import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { isAcpProvider } from "../../core/contracts/acp.ts";
 
 /**
  * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
@@ -368,7 +368,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	};
 
 	try {
-		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+		if (isAcpProvider(engine.model.provider)) {
 			opts.abortSignal?.throwIfAborted();
 			const acpSessionKey = `visual-maker:${sessionId}`;
 			const labels = { write_svg: "Write SVG", edit_svg: "Edit SVG", render_svg: "Render SVG", ...(pdf ? { crop_page: "Crop Page" } : {}) };

@@ -40,7 +40,7 @@ import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE, antigravityPoseErrorId } from "./contracts/antigravity.ts";
+import { acpContractFor, isAcpProvider, type AcpProviderContract } from "./contracts/acp.ts";
 import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
@@ -125,7 +125,7 @@ export function cliContextWindowOf(messages: readonly LhMessage[]): { model: str
 		if (message.role === "custom" && message.customType === "compaction") return null;
 		if (message.role !== "assistant") continue;
 		const tokens = message.cliContextWindow;
-		return (message.provider === CLAUDE_CODE_PROVIDER || message.provider === ANTIGRAVITY_PROVIDER) && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+		return (message.provider === CLAUDE_CODE_PROVIDER || isAcpProvider(message.provider)) && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
 			? { model: `${message.provider}:${message.model}`, tokens } : null;
 	}
 	return null;
@@ -823,25 +823,27 @@ export function pendingPluginQuestionOf(messages: readonly LhMessage[]): PluginQ
 }
 export const danglingPluginQuestionOf = pendingPluginQuestionOf;
 
-/** A host terminal error is bound to the exact AGY assistant occurrence,
- * never an arbitrary later assistant or an unrelated provider's question. */
-function nativePoseErrorSnapshot(entry: LhMessage): boolean {
-	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" && (entry.errorMessage === ANTIGRAVITY_POSE_UNSYNCHRONIZED || entry.errorMessage === ANTIGRAVITY_POSE_METADATA_UNAVAILABLE);
+/** A host terminal error is bound to the exact ACP assistant occurrence of
+ * the same provider, never an arbitrary later assistant or an unrelated
+ * provider's question. */
+function nativePoseErrorSnapshot(entry: LhMessage, contract: AcpProviderContract): boolean {
+	return entry.role === "assistant" && entry.provider === contract.provider && entry.stopReason === "error" && entry.errorMessage !== undefined && contract.poseErrorMessages.includes(entry.errorMessage);
 }
 export function nativePoseBlocked(message: LhMessage, tail: readonly LhMessage[]): boolean {
-	return message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && tail.some(entry => nativePoseErrorSnapshot(entry) && entry.id === antigravityPoseErrorId(message.id));
+	const contract = message.role === "assistant" ? acpContractFor(message.provider) : undefined;
+	return !!contract && tail.some(entry => nativePoseErrorSnapshot(entry, contract) && entry.id === contract.poseErrorId(message.id));
 }
 
-/** Current learner-facing AGY poses, retaining exact historical owner IDs.
+/** Current learner-facing native ACP poses, retaining exact historical owner IDs.
  * Native continuation authority is checked by the host against its ref. */
 export function nativePoseSources(messages: readonly LhMessage[]): (LhMessage & AssistantMessage)[] {
-	if (!messages.some(message => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER)) return [];
+	if (!messages.some(message => message.role === "assistant" && isAcpProvider(message.provider))) return [];
 	const ids = new Set([
 		...questionCallsOf(messages).filter(call => call.status === "answerable").map(call => call.messageId),
 		...pluginQuestionCallsOf(messages).filter(call => call.status === "answerable" || call.status === "unreadable").map(call => call.occurrence.messageId),
 		activeProblemOccurrenceOf(messages)?.messageId,
 	]);
-	return messages.filter((message): message is LhMessage & AssistantMessage => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && ids.has(message.id));
+	return messages.filter((message): message is LhMessage & AssistantMessage => message.role === "assistant" && isAcpProvider(message.provider) && ids.has(message.id));
 }
 
 /** The pending-question gate (findPendingToolCall's native twin): the
@@ -907,7 +909,8 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 		if (assistant.role !== "assistant") continue;
 		// A host error closes only the historical native pose it names. It
 		// must not suppress an unrelated newer assistant's question.
-		if (nativePoseErrorSnapshot(assistant) && messages.slice(0, mi).some(owner => nativePoseBlocked(owner, [assistant]))) continue;
+		const poseContract = acpContractFor(assistant.provider);
+		if (poseContract && nativePoseErrorSnapshot(assistant, poseContract) && messages.slice(0, mi).some(owner => nativePoseBlocked(owner, [assistant]))) continue;
 		const answered = resultIdsFrom(messages.slice(mi + 1));
 		const calls: QuestionCall[] = [];
 		for (const [contentIndex, block] of assistant.content.entries()) {

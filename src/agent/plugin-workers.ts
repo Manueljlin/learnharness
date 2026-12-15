@@ -11,8 +11,8 @@ import { accumulateJobUsage, piUsageToStep } from "../core/contracts/jobs.ts";
 import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { runSubagent } from "./subagents/pi-run.ts";
-import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { RunAcpBinary } from "./acp/acp-agent.ts";
+import { isAcpProvider } from "../core/contracts/acp.ts";
 
 /** Host observability only: never project prompts, inputs, transcripts or results. */
 export type PluginWorkerActivityMetadata = Pick<PluginTaskRecord,
@@ -193,7 +193,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 					return { content: [{ type: "text", text: "Task result accepted" }], details: null, terminate: true };
 				},
 			});
-			const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+			const nativeAcp = isAcpProvider(engine.model.provider);
 			t.nativeRunning = nativeAcp;
 			const accountUsage = (usage: Usage) => {
 				try { deps.onUsage?.(clone(t.record.model), clone(usage)); }

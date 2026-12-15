@@ -1,10 +1,10 @@
 import { retryDrops } from "../core/input-events.ts";
 import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
-import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { buildAcpPromptBlocks } from "../agent/acp/acp-agent.ts";
 import { asAgentMessages } from "../core/native-messages.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import { isAcpProvider, acpContractFor } from "../core/contracts/acp.ts";
 
 export const ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges cannot fit within the reported native Antigravity context budget. The tutor paused before sending them. Completed work and pending exchanges have been kept; LearnHarness does not compact the native session.";
 
@@ -20,7 +20,7 @@ export function nativeSideBudget(messages: readonly LhMessage[], modelId: string
 		if (message.role !== "assistant") continue;
 		if (i >= synchronizedCount && !nativePromptAdmitted) continue;
 		if (message.stopReason === "error" || message.stopReason === "aborted") return "unknown";
-		if (message.provider !== ANTIGRAVITY_PROVIDER || message.model !== modelId) return "unknown";
+		if (!isAcpProvider(message.provider) || message.model !== modelId) return "unknown";
 		const used = message.cliContextUsed, window = message.cliContextWindow;
 		if (typeof used !== "number" || !Number.isSafeInteger(used) || used <= 0 || typeof window !== "number" || !Number.isSafeInteger(window) || window <= 0) return "unknown";
 		const delta = messages.slice(i + 1).filter(entry => entry.role !== "assistant");
@@ -38,7 +38,7 @@ export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the sel
  * recognizable local pre-dispatch failures, but never through a real response
  * without metadata or a compaction boundary. This does not change UI statistics. */
 export function sideContextWindow(messages: readonly LhMessage[], selected: { provider: string; id: string }, catalogWindow: number | undefined, retry: boolean): number | undefined {
-	if (selected.provider !== CLAUDE_CODE_PROVIDER && selected.provider !== ANTIGRAVITY_PROVIDER) return catalogWindow;
+	if (selected.provider !== CLAUDE_CODE_PROVIDER && !isAcpProvider(selected.provider)) return catalogWindow;
 	const report = cliContextWindowOf(retry ? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.provider, selected.id)) : messages);
 	return report?.model === `${selected.provider}:${selected.id}` ? report.tokens : undefined;
 }
@@ -47,7 +47,7 @@ export function sideContextWindow(messages: readonly LhMessage[], selected: { pr
  * exact SDK failure shape, identity, empty output and ALL zero usage; a matching
  * error string alone must not erase a potentially real provider response. */
 function isLocalSideBudgetFailure(message: LhMessage, provider: string, model: string): boolean {
-	const expectedApi = provider === ANTIGRAVITY_PROVIDER ? ANTIGRAVITY_API : CLAUDE_CODE_API;
+	const expectedApi = acpContractFor(provider)?.api ?? CLAUDE_CODE_API;
 	if (message.role !== "assistant" || message.provider !== provider || message.api !== expectedApi || message.model !== model ||
 		message.stopReason !== "error" || message.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR || message.responseId !== undefined || message.cliContextWindow !== undefined ||
 		!message.content.every((block) => block.type === "text" && block.text === "")) return false;

@@ -14,7 +14,9 @@ import type { AcpAgentAdapter, RunAcpBinary } from "../src/agent/acp/adapter.ts"
 import { acpAdapterFor } from "../src/agent/acp/registry.ts";
 import { antigravityAdapter } from "../src/agent/antigravity/adapter.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
-import { ACP_PROVIDERS, isAcpProvider } from "../src/core/contracts/acp.ts";
+import { ACP_PROVIDERS, acpContractFor, acpContractForModelKey, acpSideContinuationContract, isAcpModelKey, isAcpProvider } from "../src/core/contracts/acp.ts";
+import { ANTIGRAVITY_ACP_CONTRACT } from "../src/core/contracts/antigravity.ts";
+import { nativePoseBlocked, type LhMessage } from "../src/core/native-messages.ts";
 
 const FAKE_PROVIDER = "fake-acp";
 const model: Model<Api> = {
@@ -154,4 +156,40 @@ test("the client-safe ACP provider list matches the registered adapters", () => 
 	assert.equal(isAcpProvider("claude-code"), false);
 	assert.equal(isAcpProvider(undefined), false);
 	assert.equal(acpAdapterFor("claude-code"), undefined);
+});
+
+test("Antigravity's saved strings and ids are unchanged, so existing chats are still recognized", () => {
+	// Copied from the pre-refactor source. These values are stored in chats.
+	assert.equal(ANTIGRAVITY_ACP_CONTRACT.api, "antigravity-acp");
+	assert.equal(ANTIGRAVITY_ACP_CONTRACT.label, "Antigravity");
+	assert.equal(ANTIGRAVITY_ACP_CONTRACT.poseUnsynchronized, "This Antigravity question or problem is saved, but its native continuation is not synchronized. It cannot be answered in this session.");
+	assert.deepEqual(ANTIGRAVITY_ACP_CONTRACT.poseErrorMessages, ["This Antigravity question or problem is saved, but its native continuation is not synchronized. It cannot be answered in this session.", "Antigravity model metadata is not available yet. Refresh the model catalog and reload this session to check whether the saved question or problem can be resumed."]);
+	assert.equal(ANTIGRAVITY_ACP_CONTRACT.poseErrorId("m1"), "agy-unsynchronized-m1");
+	assert.equal(ANTIGRAVITY_ACP_CONTRACT.continuationUnsynchronized, "Antigravity finished, but its native continuation is not synchronized. It cannot be safely resumed.");
+	assert.deepEqual(ANTIGRAVITY_ACP_CONTRACT.sideContinuationErrors, ["This Antigravity side answer is saved, but its native continuation is not synchronized. This thread cannot be continued with Antigravity.", "Antigravity model metadata is not available yet. Refresh the model catalog and reload this side conversation to check whether it can be resumed."]);
+	assert.equal(antigravityAdapter.labels.agent, ANTIGRAVITY_ACP_CONTRACT.label);
+});
+
+test("contract lookups resolve providers, model keys and saved side errors", () => {
+	assert.equal(acpContractFor("antigravity"), ANTIGRAVITY_ACP_CONTRACT);
+	assert.equal(acpContractFor("openai"), undefined);
+	assert.equal(acpContractForModelKey("antigravity:gemini-4-neon"), ANTIGRAVITY_ACP_CONTRACT);
+	assert.equal(isAcpModelKey("antigravity:gemini-4-neon"), true);
+	assert.equal(isAcpModelKey("claude-code:opus"), false);
+	assert.equal(isAcpModelKey("antigravity"), false);
+	assert.equal(isAcpModelKey(undefined), false);
+	for (const error of ANTIGRAVITY_ACP_CONTRACT.sideContinuationErrors) assert.equal(acpSideContinuationContract(error), ANTIGRAVITY_ACP_CONTRACT);
+	assert.equal(acpSideContinuationContract("Some other failure"), undefined);
+	assert.equal(acpSideContinuationContract(undefined), undefined);
+});
+
+test("a pose error only blocks the same provider's pose", () => {
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const assistant = (id: string, provider: string, extra: object = {}) => ({ id, role: "assistant", content: [], api: "x", provider, model: "m", usage, stopReason: "toolUse", timestamp: 0, ...extra }) as unknown as LhMessage;
+	const pose = assistant("p1", "antigravity");
+	const error = assistant(ANTIGRAVITY_ACP_CONTRACT.poseErrorId("p1"), "antigravity", { stopReason: "error", errorMessage: ANTIGRAVITY_ACP_CONTRACT.poseUnsynchronized });
+	assert.equal(nativePoseBlocked(pose, [error]), true);
+	assert.equal(nativePoseBlocked(pose, [{ ...error, provider: "openai" } as LhMessage]), false);
+	assert.equal(nativePoseBlocked(pose, [{ ...error, errorMessage: "unrelated" } as LhMessage]), false);
+	assert.equal(nativePoseBlocked(assistant("p1", "openai"), [error]), false);
 });

@@ -5,6 +5,7 @@ import type { AcpAgentAdapter } from "../acp/adapter.ts";
 import { ACP_MCP_SERVER_NAME } from "../acp/mcp-server.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { antigravityRuntimeAllowed } from "./catalog.ts";
+import { ANTIGRAVITY_ACP_CONTRACT } from "../../core/contracts/antigravity.ts";
 import { ANTIGRAVITY_PROVIDER, AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 
@@ -16,7 +17,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 export const antigravityAdapter: AcpAgentAdapter = {
 	provider: ANTIGRAVITY_PROVIDER,
-	labels: { agent: "Antigravity", process: "agy acp" },
+	labels: { agent: ANTIGRAVITY_ACP_CONTRACT.label, process: "agy acp" },
 	notInstalledMessage: AntigravityError.NotInstalled,
 	// Bound into saved resume fingerprints and saved tool call ids. Never change.
 	scratchPrefix: "lh-agy-acp-",

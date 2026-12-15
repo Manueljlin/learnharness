@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { Agent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpExternalInputOccurrence, type AcpPendingExternalInput, type RunAcpBinary } from "./acp/acp-agent.ts";
 import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
@@ -15,6 +14,7 @@ import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { sameAntigravityResume, type AntigravityResumeReference, type StoredPluginAgentRecord } from "../core/antigravity-resume.ts";
 import type { PluginAgentRecordStore } from "../core/ports.ts";
+import { isAcpProvider } from "../core/contracts/acp.ts";
 export type { PluginAgentRecordStore } from "../core/ports.ts";
 export interface PluginAgentServiceDeps {
 	store: PluginAgentRecordStore;
@@ -181,11 +181,11 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const nativeNamespace = randomUUID();
 	const nativeSessionKey = (s: Session) => `plugin-agent:${nativeNamespace}:${s.record.id}`;
 	const nativeOwner = (s: Session) => JSON.stringify(["plugin-agent", deps.store.resumeNamespace, s.record.definitionId, s.record.id]);
-	const nativeHistory = (s: Session) => !!s.record.antigravityResume || s.record.messages.some(message => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER);
+	const nativeHistory = (s: Session) => !!s.record.antigravityResume || s.record.messages.some(message => message.role === "assistant" && isAcpProvider(message.provider));
 	const nativePending = (s: Session) => {
 		if (!s.record.pending.length) return false;
 		const pose = s.record.messages.findLast(message => message.role === "assistant" && message.stopReason === "toolUse");
-		return pose?.role === "assistant" && pose.provider === ANTIGRAVITY_PROVIDER;
+		return pose?.role === "assistant" && isAcpProvider(pose.provider);
 	};
 	const currentRecordError = (s: Session): string | undefined => {
 		try { assertCurrentRecord(s); } catch { return "Plugin agent record changed or was removed"; }
@@ -193,7 +193,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const unresolved = "The saved external input is not a settled, verifiable occurrence.";
 	const inputToolNames = (d: PluginAgentDefinition) => (d.tools ?? []).filter(tool => tool.kind === "input" && !QUESTION_TOOLS.some(name => name === tool.name)).map(tool => tool.name);
 	const pendingAuthorityError = (s: Session, d: PluginAgentDefinition): string | undefined => {
-		if (d.model.provider !== ANTIGRAVITY_PROVIDER) return nativePending(s) ? "Native external input cannot change providers" : undefined;
+		if (!isAcpProvider(d.model.provider)) return nativePending(s) ? "Native external input cannot change providers" : undefined;
 		const pending = s.record.pending[0];
 		const messages = canonicalHistory(s.record.messages);
 		if (s.record.status !== "waiting" || s.record.error !== undefined || s.record.pending.length !== 1 || !pending || messages.at(-1)?.role !== "assistant"
@@ -210,7 +210,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	};
 	const snapshotAuthorityError = (s: Session): string | undefined => {
 		const d = definitions.get(s.record.definitionId);
-		if (d?.model.provider !== ANTIGRAVITY_PROVIDER && !(nativeHistory(s) && !d) && !nativePending(s)) return;
+		if (!isAcpProvider(d?.model.provider) && !(nativeHistory(s) && !d) && !nativePending(s)) return;
 		const stale = currentRecordError(s);
 		if (stale) return stale;
 		if (!d) return `Plugin agent definition unavailable: ${s.record.definitionId}`;
@@ -246,7 +246,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		commit(s, { ...s.record, status: s.record.pending.length ? "waiting" : "interrupted", error: "Run cancelled" });
 	};
 	const launch = (s: Session, d: PluginAgentDefinition, purpose: PluginCallPurpose, inputStart: number, staged?: StagedNativeAnswer) => {
-		const run: Run = { controller: new AbortController(), native: d.model.provider === ANTIGRAVITY_PROVIDER, cancelled: false, staged };
+		const run: Run = { controller: new AbortController(), native: isAcpProvider(d.model.provider), cancelled: false, staged };
 		s.run = run; // Reserve the writer before engine resolution or any other await.
 		const active = () => {
 			if (disposed || s.run !== run || run.cancelled || run.controller.signal.aborted || s.poisoned || definitions.get(d.id) !== d) {
@@ -257,8 +257,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			try {
 				const engine = await deps.engineFor(clone(d.model), purpose);
 				active();
-				const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-				if ((nativeAcp || d.model.provider === ANTIGRAVITY_PROVIDER) && (engine.model.provider !== d.model.provider || engine.model.id !== d.model.id)) throw new Error("Native plugin agent model selection changed");
+				const nativeAcp = isAcpProvider(engine.model.provider);
+				if ((nativeAcp || isAcpProvider(d.model.provider)) && (engine.model.provider !== d.model.provider || engine.model.id !== d.model.id)) throw new Error("Native plugin agent model selection changed");
 				if (nativeAcp) assertCurrentRecord(s);
 				if (staged) requirePendingAuthority(s, d);
 				let turns = 0;
@@ -458,11 +458,11 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			}
 			const d = { ...input, model: clone(input.model), tools: input.tools?.map((t) => ({ ...t, parameters: clone(t.parameters), resultSchema: t.resultSchema ? clone(t.resultSchema) : undefined })) };
 			definitions.set(d.id, d);
-			for (const s of sessions.values()) if (s.record.definitionId === d.id && (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s))) notify(s);
+			for (const s of sessions.values()) if (s.record.definitionId === d.id && (isAcpProvider(d.model.provider) || nativeHistory(s))) notify(s);
 			return () => {
 				if (definitions.get(d.id) !== d) return;
 				definitions.delete(d.id);
-				for (const s of sessions.values()) if (s.record.definitionId === d.id) { cancel(s); retireNative(s); if (s.record.antigravityResume && !currentRecordError(s)) clearResume(s); if (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s)) notify(s); }
+				for (const s of sessions.values()) if (s.record.definitionId === d.id) { cancel(s); retireNative(s); if (s.record.antigravityResume && !currentRecordError(s)) clearResume(s); if (isAcpProvider(d.model.provider) || nativeHistory(s)) notify(s); }
 			};
 		},
 		create(definitionId) {
@@ -483,7 +483,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before sending");
 			const d = definition(s);
-			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
+			const native = isAcpProvider(d.model.provider);
 			if (native) assertCurrentRecord(s);
 			const inputStart = canonicalHistory(s.record.messages).length;
 			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] }, native);
@@ -498,7 +498,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			const d = definition(s);
 			const tool = d.tools?.find((t) => t.name === pending.toolName && t.kind === "input");
 			if (!tool) throw new Error(`Input tool unavailable: ${pending.toolName}`);
-			const nativeInput = d.model.provider === ANTIGRAVITY_PROVIDER ? { toolCallId, toolName: pending.toolName } : undefined;
+			const nativeInput = isAcpProvider(d.model.provider) ? { toolCallId, toolName: pending.toolName } : undefined;
 			if (nativeInput || nativePending(s)) requirePendingAuthority(s, d);
 			if (tool.resultSchema && !Value.Check(tool.resultSchema, value)) throw new Error(`Invalid answer for ${pending.toolName}`);
 			const serialized = JSON.stringify(value);
@@ -558,7 +558,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			modelHistory(s.record.messages); // Reject unsafe side-effect replay before acceptance.
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 			const d = definition(s);
-			const native = d.model.provider === ANTIGRAVITY_PROVIDER;
+			const native = isAcpProvider(d.model.provider);
 			let inputStart = 0;
 			if (native) {
 				assertCurrentRecord(s);

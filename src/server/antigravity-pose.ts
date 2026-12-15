@@ -1,13 +1,11 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix } from "../agent/acp/acp-agent.ts";
 import { sameAntigravityResume, type StoredChatRecord } from "../core/antigravity-resume.ts";
-import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, antigravityPoseErrorId } from "../core/contracts/antigravity.ts";
+import { acpContractFor } from "../core/contracts/acp.ts";
 import { nativePoseSources, type LhMessage } from "../core/native-messages.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { nativeTurnFailure, rememberTurnFailure, type NativeSettlementFailure } from "./turn-runs.ts";
-
-const CONTINUATION_UNSYNCHRONIZED = "Antigravity finished, but its native continuation is not synchronized. It cannot be safely resumed.";
 
 function liveNativeFailures(record: StoredChatRecord): readonly NativeSettlementFailure[] {
 	const failures = nativeTurnFailure(record.id);
@@ -28,9 +26,11 @@ export function nativePoseError(record: StoredChatRecord): string | undefined {
 function blockedPoseMessages(record: StoredChatRecord, failures: readonly NativeSettlementFailure[]): LhMessage[] {
 	const terminal = failures.flatMap(failure => {
 		const pose = record.messages.find(message => message.id === failure.messageId);
-		if (pose?.role !== "assistant" || pose.provider !== ANTIGRAVITY_PROVIDER || record.messages.some(message => message.id === antigravityPoseErrorId(pose.id))) return [];
+		if (pose?.role !== "assistant") return [];
+		const contract = acpContractFor(pose.provider);
+		if (!contract || record.messages.some(message => message.id === contract.poseErrorId(pose.id))) return [];
 		return [{
-			id: antigravityPoseErrorId(pose.id), role: "assistant" as const, content: [], api: pose.api, provider: pose.provider, model: pose.model,
+			id: contract.poseErrorId(pose.id), role: "assistant" as const, content: [], api: pose.api, provider: pose.provider, model: pose.model,
 			timestamp: record.messages.at(-1)?.timestamp ?? pose.timestamp, stopReason: "error" as const, errorMessage: failure.errorMessage,
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		}];
@@ -64,11 +64,16 @@ export function markUnsynchronizedNativePose(store: ChatStore, id: string, turnM
 	const saved = store.getChat(id);
 	if (!saved || !turnMessages.length) return { marked: false, nativeFailures: [] };
 	const currentIds = new Set(turnMessages.map(message => message.id));
-	const failures = nativePoseSources(saved.messages).filter(pose => currentIds.has(pose.id)).map(pose => ({ messageId: pose.id, errorMessage: ANTIGRAVITY_POSE_UNSYNCHRONIZED, pose: true }));
+	const failures = nativePoseSources(saved.messages).filter(pose => currentIds.has(pose.id)).flatMap(pose => {
+		const contract = acpContractFor(pose.provider);
+		return contract ? [{ messageId: pose.id, errorMessage: contract.poseUnsynchronized, pose: true }] : [];
+	});
 	return { marked: failures.length > 0, nativeFailures: recordNativeFailures(store, saved, failures) };
 }
 
 export function settleNativeResume(store: ChatStore, id: string, selection: { provider: string; modelId: string; thinkingLevel: ThinkingLevel }, aborted: boolean, turnMessages: readonly LhMessage[]): void {
+	const contract = acpContractFor(selection.provider);
+	if (!contract) throw new Error(`No native ACP provider ${selection.provider}`);
 	const saved = store.getChat(id);
 	const latest = turnMessages.findLast(message => message.role === "assistant");
 	const successful = !aborted && latest?.role === "assistant" && latest.stopReason !== "error" && latest.stopReason !== "aborted";
@@ -84,16 +89,16 @@ export function settleNativeResume(store: ChatStore, id: string, selection: { pr
 		}
 	} catch (error) {
 		void closeLiveAcpSession(id);
-		console.error(`[chat ${id}] could not publish Antigravity resume reference`, error);
+		console.error(`[chat ${id}] could not publish ${contract.label} resume reference`, error);
 	}
 	const { marked, nativeFailures } = markUnsynchronizedNativePose(store, id, turnMessages);
 	if (marked) {
 		void closeLiveAcpSession(id);
-		if (successful) throw new NativePoseSettlementError(ANTIGRAVITY_POSE_UNSYNCHRONIZED, nativeFailures);
-		if (nativeFailures.length) rememberTurnFailure(id, ANTIGRAVITY_POSE_UNSYNCHRONIZED, nativeFailures);
+		if (successful) throw new NativePoseSettlementError(contract.poseUnsynchronized, nativeFailures);
+		if (nativeFailures.length) rememberTurnFailure(id, contract.poseUnsynchronized, nativeFailures);
 	} else if (successful && saved) {
 		void closeLiveAcpSession(id);
-		const failures = recordNativeFailures(store, saved, [{ messageId: latest.id, errorMessage: CONTINUATION_UNSYNCHRONIZED, pose: false }]);
-		throw new NativePoseSettlementError(CONTINUATION_UNSYNCHRONIZED, failures);
+		const failures = recordNativeFailures(store, saved, [{ messageId: latest.id, errorMessage: contract.continuationUnsynchronized, pose: false }]);
+		throw new NativePoseSettlementError(contract.continuationUnsynchronized, failures);
 	}
 }

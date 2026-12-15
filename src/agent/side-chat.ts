@@ -24,7 +24,6 @@ import { randomUUID } from "node:crypto";
 import { normalizeContext, type AssistantMessage, type Message, type Usage } from "@earendil-works/pi-ai";
 import { backgroundCaptureStream, createBackgroundCapture } from "./background-capture.ts";
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
-import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
 import type { AcpFrontendOptions, RunAcpBinary } from "./acp/acp-agent.ts";
 import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./acp/handoff.ts";
@@ -35,6 +34,7 @@ import { PATHS } from "../../config.ts";
 import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
+import { isAcpProvider, acpContractFor } from "../core/contracts/acp.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const SIDE_BASE = path.join(PROMPTS_DIR, "side-chat", "00-base.md");
@@ -169,12 +169,12 @@ export async function streamSideAnswer(opts: {
 	// OpenCode Go rejects requests without `x-opencode-session`; pi-ai derives
 	// it from this option. Claude Code treats it as a live process to resume,
 	// which a side question must never do.
-	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER && opts.engine.model.provider !== ANTIGRAVITY_PROVIDER ? opts.chatId : undefined;
+	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER && !isAcpProvider(opts.engine.model.provider) ? opts.chatId : undefined;
 	try {
-		if (opts.engine.model.provider === ANTIGRAVITY_PROVIDER) {
+		if (isAcpProvider(opts.engine.model.provider)) {
 			// Only the durable host side-thread path can continue an existing
 			// conversation. The tool-less one-shot entry still takes one task.
-			if (!opts.nativeThread && (messages.length !== 1 || messages[0]?.role !== "user")) throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
+			if (!opts.nativeThread && (messages.length !== 1 || messages[0]?.role !== "user")) throw new Error(`${acpContractFor(opts.engine.model.provider)?.label} side-question follow-ups require a synchronized native side thread.`);
 			const nativeMessages = opts.nativeThread ? sideNativeMessages(opts.nativeThread.messages, opts.engine) : messages;
 			let nativeAnswerAt: string | undefined;
 			opts.signal?.throwIfAborted();
@@ -208,7 +208,7 @@ export async function streamSideAnswer(opts: {
 			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
 			if (!final || final.stopReason !== "stop") {
 				const errorMessage = final?.stopReason === "length"
-					? "Antigravity reached its output limit. The partial answer is saved."
+					? `${acpContractFor(opts.engine.model.provider)?.label} reached its output limit. The partial answer is saved.`
 					: final?.errorMessage ?? "The native task ended without a complete result.";
 				failure = new Error(errorMessage);
 				return { text, usage, outcome: "error", errorMessage };

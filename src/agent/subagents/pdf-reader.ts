@@ -7,7 +7,6 @@ import { processImage, type ProcessImageResult } from "../image-processing/index
 import { Type } from "typebox";
 import { resolveSourcePath } from "../tools/fs-shared.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
-import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../acp/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
@@ -15,6 +14,7 @@ import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
+import { isAcpProvider } from "../../core/contracts/acp.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -291,7 +291,7 @@ export async function runPdfReaderAgent(
 	};
 
 	try {
-		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+		if (isAcpProvider(engine.model.provider)) {
 			opts.abortSignal?.throwIfAborted();
 			const acpSessionKey = `pdf-reader:${sessionId}`;
 			const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };

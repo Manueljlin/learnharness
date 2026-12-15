@@ -39,10 +39,10 @@ import { derivePlanStatusesLh, derivedNodeStatus } from "./contracts/plan.ts";
 import { COMPACTED_HISTORY_HEADER } from "./contracts/chat.ts";
 import type { LhMessage, LhMarkerMessage } from "./native-messages.ts";
 import { newMessageId } from "./native-messages.ts";
-import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import { antigravityContextUsed } from "./context-usage.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model, ToolResultMessage, SystemMessage } from "@earendil-works/pi-ai";
+import { isAcpProvider } from "./contracts/acp.ts";
 
 // ─── constants (the tunables, owner-approved) ────────────────────────────────
 
@@ -171,7 +171,7 @@ export function lastAssistantUsageIndex(
 function assistantContextTokens(message: AssistantMessage & Pick<LhMessage, "cliContextUsed">, requestProvider?: string): number {
 	// Native occupancy describes ACP's own history, not another request's
 	// replay. All other routes use the original usage-bucket estimator.
-	return requestProvider === ANTIGRAVITY_PROVIDER && message.provider === ANTIGRAVITY_PROVIDER
+	return isAcpProvider(requestProvider) && message.provider === requestProvider
 		? antigravityContextUsed(message) ?? 0
 		: calculateContextTokens(message.usage ?? {});
 }
