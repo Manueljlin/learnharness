@@ -113,6 +113,11 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 	return parseClaudeCodeSettingsBody(body);
 }
 
+/** vibe: explicit app-wide opt-in. Empty section resets to off. */
+export function parseVibeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+	return parseClaudeCodeSettingsBody(body);
+}
+
 /** agent.models: only the six known background roles; each override's
  *  fields mirror ChatSettings (model pair + independent thinkingLevel). */
 function parseRoleOverride(value: unknown, role: string): { ok: true; override: RoleModelOverride } | { ok: false; error: string } {
@@ -544,6 +549,7 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
+	vibe: parseVibeSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

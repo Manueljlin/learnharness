@@ -1,8 +1,9 @@
 import { ACP_PROVIDERS } from "../../core/contracts/acp.ts";
 import { antigravityAdapter } from "../antigravity/adapter.ts";
+import { vibeAdapter } from "../vibe/adapter.ts";
 import type { AcpAgentAdapter } from "./adapter.ts";
 
-const ADAPTERS: readonly AcpAgentAdapter[] = [antigravityAdapter];
+const ADAPTERS: readonly AcpAgentAdapter[] = [antigravityAdapter, vibeAdapter];
 
 export function acpAdapterFor(provider: string | undefined | null): AcpAgentAdapter | undefined {
 	return ADAPTERS.find(adapter => adapter.provider === provider);

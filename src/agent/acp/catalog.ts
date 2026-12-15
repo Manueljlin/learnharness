@@ -5,8 +5,9 @@ import { join } from "node:path";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { AcpClient } from "./acp-client.ts";
-import type { AcpAgentAdapter } from "./adapter.ts";
-import { acpSessionId, type AcpSelectionClient } from "./model-selection.ts";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import type { AcpAgentAdapter, AcpLabels } from "./adapter.ts";
+import { acpEffortOption, acpModelOption, acpSessionId, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "./model-selection.ts";
 
 export type RunCatalogCli = (binary: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
 export const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, {
@@ -57,4 +58,32 @@ export async function probeAcpModels<T>(agent: CatalogAgent, binary: string, opt
 		if (client && !await client.closeAndWait()) throw options.retirementError();
 		await rm(cwd, { recursive: true, force: true }).catch(() => {});
 	}
+}
+
+/** Ask for per-model effort choices only. These RPCs never request inference.
+ * The initial model's choices must not leak onto the rest of the catalog. */
+export async function surveyAcpModels(labels: AcpLabels, client: AcpSelectionClient, session: unknown, toModel: (offer: AcpOffer, effort: AcpSelect | undefined) => Model<Api>, budgetMs = 15_000, signal?: AbortSignal): Promise<Model<Api>[]> {
+	acpSessionId(labels, session);
+	const modelOption = acpModelOption(session);
+	if (!modelOption?.values.length) throw new Error(`${labels.agent} did not advertise any models.`);
+	const efforts = new Map<string, AcpSelect | undefined>();
+	if (modelOption.currentValue) efforts.set(modelOption.currentValue, acpEffortOption(session));
+	const deadline = Date.now() + budgetMs;
+	let selected = session;
+	if (modelOption.configId) {
+		for (const model of modelOption.values) {
+			if (efforts.has(model.id)) continue;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0 || signal?.aborted) break;
+			try {
+				selected = await setAdvertisedModel(labels, client, selected, model.id, { timeoutMs: remaining, signal });
+				efforts.set(model.id, acpEffortOption(selected));
+			} catch {
+				// A failed switch may have changed the session already. Stop rather
+				// than infer the next model's currently active effort selector.
+				break;
+			}
+		}
+	}
+	return modelOption.values.map((model) => toModel(model, efforts.get(model.id)));
 }

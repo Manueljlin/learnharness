@@ -18,7 +18,7 @@ import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
-import { selectAcpModel } from "./model-selection.ts";
+import { applyAcpConfigOptions, selectAcpModel } from "./model-selection.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
 import type { AcpAgentAdapter, RunAcpBinary } from "./adapter.ts";
@@ -810,7 +810,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error(`${labels.process} returned no session id`);
 					if (chatId && (created.sessionId.length > 1024 || /[\u0000-\u001f\u007f]/.test(created.sessionId))) throw new Error(`${labels.process} returned an invalid session id`);
-					await selectAcpModel(adapter, client, created, model.id, level, { signal });
+					const configured = adapter.sessionConfigOptions ? await applyAcpConfigOptions(labels, client, created, adapter.sessionConfigOptions, { signal }) : created;
+					await selectAcpModel(adapter, client, configured, model.id, level, { signal });
 					// A fresh native setup must complete authenticated discovery of
 					// this run's exact registry before any prompt can be admitted.
 					await mcp?.waitForToolList(signal);

@@ -1,11 +1,12 @@
 import type { AcpProviderContract } from "./acp-provider.ts";
 import { ANTIGRAVITY_ACP_CONTRACT } from "./antigravity.ts";
+import { VIBE_ACP_CONTRACT } from "./vibe.ts";
 
 export type { AcpProviderContract } from "./acp-provider.ts";
 
 /** Providers whose conversations run through a native ACP agent rather than
  * Pi's own loop. Client-safe: no runtime adapter code is imported here. */
-const ACP_CONTRACTS: readonly AcpProviderContract[] = [ANTIGRAVITY_ACP_CONTRACT];
+const ACP_CONTRACTS: readonly AcpProviderContract[] = [ANTIGRAVITY_ACP_CONTRACT, VIBE_ACP_CONTRACT];
 
 export const ACP_PROVIDERS: readonly string[] = ACP_CONTRACTS.map(contract => contract.provider);
 

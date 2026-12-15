@@ -138,3 +138,19 @@ export async function selectAcpModel(agent: AcpModelSelectionAgent, client: AcpS
 	const result = await client.request("session/set_config_option", { sessionId, configId: effort.configId, value }, options);
 	if (acpEffortOption(result)?.currentValue !== value) throw new Error(`${agent.labels.agent} did not confirm the selected thinking level.`);
 }
+
+/** Select each required config value and confirm it. Returns the session state
+ * after the last change, keeping the session id. */
+export async function applyAcpConfigOptions(labels: AcpLabels, client: AcpSelectionClient, session: unknown, required: Readonly<Record<string, string>>, options?: AcpRequestOptions): Promise<unknown> {
+	const sessionId = acpSessionId(labels, session);
+	let current = session;
+	for (const [configId, value] of Object.entries(required)) {
+		const option = configSelect(current, (candidate) => candidate.id === configId);
+		if (!option?.values.some((offer) => offer.id === value)) throw new Error(`${labels.agent} did not offer ${configId} "${value}".`);
+		if (option.currentValue === value) continue;
+		const result = await client.request("session/set_config_option", { sessionId, configId, value }, options);
+		if (configSelect(result, (candidate) => candidate.id === configId)?.currentValue !== value) throw new Error(`${labels.agent} did not confirm ${configId} "${value}".`);
+		current = { ...record(result), sessionId };
+	}
+	return current;
+}

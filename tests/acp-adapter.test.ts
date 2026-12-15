@@ -151,7 +151,7 @@ test("Antigravity adapter keeps the values bound into saved sessions and history
 });
 
 test("the client-safe ACP provider list matches the registered adapters", () => {
-	assert.deepEqual(ACP_PROVIDERS, ["antigravity"]);
+	assert.deepEqual(ACP_PROVIDERS, ["antigravity", "mistral-vibe"]);
 	for (const provider of ACP_PROVIDERS) assert.equal(acpAdapterFor(provider)?.provider, provider);
 	assert.equal(isAcpProvider("antigravity"), true);
 	assert.equal(isAcpProvider("claude-code"), false);

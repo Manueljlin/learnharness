@@ -33,6 +33,9 @@ export interface AcpAgentAdapter {
 	/** How the host's system prompt reaches the agent: through `sessionMeta`, or
 	 * as a marked first prompt block on a new session and whenever it changes. */
 	readonly systemPromptDelivery: "meta" | "prompt";
+	/** Session config options (id → value) that must be selected right after a
+	 * session opens, before the model. Each must be offered, or setup fails. */
+	readonly sessionConfigOptions?: Readonly<Record<string, string>>;
 	/** Permission mode value the runtime selects when the agent offers a mode option. */
 	readonly permissionModeValue: string;
 	/** Fresh opt-in and installation check for launching the native CLI. */

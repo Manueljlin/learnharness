@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse, type ModelCatalogRefreshOutcome } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, VIBE_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type VibeStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse, type ModelCatalogRefreshOutcome } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
@@ -40,14 +40,38 @@ export function checkAntigravityStatus(force = true): Promise<AntigravityStatus>
 	});
 }
 
+let vibeStatusInflight: Promise<VibeStatus> | undefined;
+
+/** Mistral Vibe's equivalent of checkAntigravityStatus. */
+export function checkVibeStatus(force = true): Promise<VibeStatus> {
+	return vibeStatusInflight ??= fetch(force ? "/api/vibe" : "/api/vibe?refresh=cached", {
+		cache: "no-store", headers: { "x-learnharness-vibe": "1" },
+	}).then(async (response) => {
+		if (!response.ok) throw new Error("Mistral Vibe status unavailable");
+		const value = await response.json() as VibeStatus;
+		if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
+			|| value.minimumVersion !== VIBE_MINIMUM_VERSION
+			|| (value.version !== null && !parseAntigravityVersion(value.version))
+			|| (value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0))
+			|| (value.catalogError !== undefined && typeof value.catalogError !== "string")
+			|| (value.profileError !== undefined && typeof value.profileError !== "string")) throw new Error("Invalid Mistral Vibe status");
+		return value;
+	}).finally(() => {
+		vibeStatusInflight = undefined;
+		if (catalogReaders.size) fetchCatalog(true, false);
+		else { catalogGeneration++; catalogInflight = undefined; catalogCache = undefined; }
+	});
+}
+
 function acceptCatalog(catalog: ModelCatalogHttpResponse, discoverAntigravity = true): void {
 	// A completed check which could not hydrate (e.g. a changed installation)
 	// is no longer pending in this window. Do not repeat the probe from its GET.
-	catalogCache = !discoverAntigravity && catalog.antigravityDiscoveryNeeded
-		? { ...catalog, antigravityDiscoveryNeeded: undefined } : catalog;
+	catalogCache = !discoverAntigravity && (catalog.antigravityDiscoveryNeeded || catalog.vibeDiscoveryNeeded)
+		? { ...catalog, antigravityDiscoveryNeeded: undefined, vibeDiscoveryNeeded: undefined } : catalog;
 	catalogError = false;
 	publishCatalog();
 	if (discoverAntigravity && catalog.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
+	if (discoverAntigravity && catalog.vibeDiscoveryNeeded) void checkVibeStatus(false).catch(() => {});
 }
 
 function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
@@ -104,7 +128,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys" || section === "claudeCode" || section === "antigravity") {
+				if (section === "keys" || section === "claudeCode" || section === "antigravity" || section === "vibe") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);

@@ -70,6 +70,7 @@ export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_AL
 export { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_MINIMUM_VERSION, isAntigravitySideContinuationUnavailable, type AntigravityStatus } from "./contracts/antigravity.ts";
 export { ACP_PROVIDERS, acpContractFor, acpContractForModelKey, acpSideContinuationContract, isAcpModelKey, isAcpProvider, type AcpProviderContract } from "./contracts/acp.ts";
 export { parseAntigravityVersion } from "./antigravity-version.ts";
+export { VIBE_PROVIDER, VIBE_MINIMUM_VERSION, type VibeStatus } from "./contracts/vibe.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
