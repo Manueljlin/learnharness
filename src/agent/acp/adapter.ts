@@ -53,6 +53,8 @@ export interface AcpAgentAdapter {
 	/** The tool identity the agent reports in a tool call or permission request, if any. */
 	toolCallName(toolCall: unknown): string | undefined;
 	/** Whether a permission request's tool call is exactly one of the registered
-	 * qualified LearnHarness tools. Display titles alone never qualify. */
-	permitsToolCall(toolCall: unknown, qualifiedNames: readonly string[]): boolean;
+	 * qualified LearnHarness tools. Display titles alone never qualify.
+	 * `observed` is the latest `tool_call`/`tool_call_update` this session sent
+	 * with the same toolCallId, for agents whose requests carry only the id. */
+	permitsToolCall(toolCall: unknown, qualifiedNames: readonly string[], observed?: Record<string, unknown>): boolean;
 }

@@ -38,15 +38,18 @@ export const vibeAdapter: AcpAgentAdapter = {
 	catalogEnv: () => externalCliEnv(),
 	assertRuntime: assertVibeRuntime,
 	sessionMeta: () => undefined,
-	// Vibe publishes an MCP tool as `<server alias>_<tool>`.
-	qualifiedToolName: (tool) => `${ACP_MCP_SERVER_NAME}_${tool}`,
+	// Observed on vibe-acp 3.2.3: session MCP tools are `mcp_<server>.<tool>`.
+	qualifiedToolName: (tool) => `mcp_${ACP_MCP_SERVER_NAME}.${tool}`,
 	// Vibe reports the tool identity in the tool call's `_meta.tool_name`.
 	toolCallName(toolCall) {
 		const name = record(record(toolCall)?._meta)?.tool_name;
 		return typeof name === "string" ? name : undefined;
 	},
-	permitsToolCall(toolCall, names) {
-		const name = vibeAdapter.toolCallName(toolCall);
+	permitsToolCall(toolCall, names, observed) {
+		// Vibe's permission request carries only the toolCallId; the identity is
+		// in the tool_call update it sent for the same id just before.
+		const id = record(toolCall)?.toolCallId;
+		const name = vibeAdapter.toolCallName(toolCall) ?? (typeof id === "string" && observed?.toolCallId === id ? vibeAdapter.toolCallName(observed) : undefined);
 		return name !== undefined && names.includes(name);
 	},
 };

@@ -28,12 +28,16 @@ test("Mistral Vibe is a registered ACP provider with fixed saved values", () => 
 	assert.equal(vibeAdapter.sessionMeta({ systemPrompt: "Tutor", mcpServerName: "learnharness" }), undefined);
 });
 
-test("Vibe permission identity comes from _meta.tool_name", () => {
+test("Vibe permission identity comes from _meta.tool_name, via the observed tool_call when the request has only an id", () => {
+	// Shapes observed from vibe-acp 3.2.3.
 	const tools = [{ name: "ask_user_question" }];
-	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { title: "Ask", _meta: { tool_name: "learnharness_ask_user_question" } } }, tools), true);
-	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { _meta: { tool_name: "bash" } } }, tools), false);
-	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { title: "learnharness_ask_user_question" } }, tools), false);
-	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { name: "learnharness_ask_user_question" } }, tools), false);
+	const observed = { toolCallId: "effect-1", title: "mcp_learnharness.ask_user_question", _meta: { tool_name: "mcp_learnharness.ask_user_question", effect_kind: "tool" }, sessionUpdate: "tool_call" };
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { toolCallId: "effect-1" } }, tools, observed), true);
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { toolCallId: "effect-2" } }, tools, observed), false, "observed update must be for the same id");
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { toolCallId: "effect-1" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { _meta: { tool_name: "mcp_learnharness.ask_user_question" } } }, tools), true);
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { toolCallId: "effect-3" } }, tools, { ...observed, toolCallId: "effect-3", _meta: { tool_name: "bash" } }), false);
+	assert.equal(isLearnHarnessPermissionRequest(vibeAdapter, { toolCall: { title: "mcp_learnharness.ask_user_question" } }, tools), false);
 });
 
 test("Vibe runtime identity and version checks", async () => {

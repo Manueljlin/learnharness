@@ -60,8 +60,8 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 }
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
-export function isLearnHarnessPermissionRequest(adapter: Pick<AcpAgentAdapter, "qualifiedToolName" | "permitsToolCall">, params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
-	return adapter.permitsToolCall(params.toolCall, activeTools.map(tool => adapter.qualifiedToolName(tool.name)));
+export function isLearnHarnessPermissionRequest(adapter: Pick<AcpAgentAdapter, "qualifiedToolName" | "permitsToolCall">, params: Record<string, unknown>, activeTools: readonly { name: string }[], observed?: Record<string, unknown>): boolean {
+	return adapter.permitsToolCall(params.toolCall, activeTools.map(tool => adapter.qualifiedToolName(tool.name)), observed);
 }
 
 interface LiveAcpChatSession {
@@ -840,15 +840,19 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());
+			const observedToolCalls = new Map<string, Record<string, unknown>>();
 			if (agyDiagnosticEnabled()) actionDiagnostics = createAgyActionDiagnostics(tools.map(tool => adapter.qualifiedToolName(tool.name)), adapter.toolCallName);
 			live.client.setPermissionHandler(params => {
 				if (dispatched && params.sessionId === live?.sessionId) actionDiagnostics?.observe(params.toolCall);
-				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(adapter, params, tools);
+				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(adapter, params, tools, observedToolCalls.get(String((params.toolCall as { toolCallId?: unknown } | undefined)?.toolCallId)));
 			});
 			signal.throwIfAborted();
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
 				if (sessionId !== live?.sessionId || !dispatched || uncertain) return;
-				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") actionDiagnostics?.observe(update);
+				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+					actionDiagnostics?.observe(update);
+					if (typeof update.toolCallId === "string" && observedToolCalls.size < 4096) observedToolCalls.set(update.toolCallId, { ...observedToolCalls.get(update.toolCallId), ...update });
+				}
 				if (terminal) {
 					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
 					return;
