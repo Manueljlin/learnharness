@@ -17,7 +17,7 @@ const actionKind = (value: unknown): ActionKind => actionKinds.find(kind => kind
  * may omit its name or kind, so retain classification by the observed ID
  * within this turn, never emitting those IDs. Unidentifiable events and
  * bounded-table overflow are counted separately, not inferred as calls. */
-export function createAgyActionDiagnostics(registeredNames: readonly string[]) {
+export function createAgyActionDiagnostics(registeredNames: readonly string[], toolCallName: (toolCall: unknown) => string | undefined) {
 	const registered = new Set(registeredNames);
 	const actions = new Map<string, { own: boolean; kind: ActionKind; completed: boolean; failed: boolean }>();
 	let unidentifiableEvents = 0;
@@ -31,8 +31,9 @@ export function createAgyActionDiagnostics(registeredNames: readonly string[]) {
 			const previous = actions.get(id);
 			if (!previous && actions.size >= 4096) { overflowEvents++; return; }
 			const kind = actionKind(call.kind);
+			const name = toolCallName(call);
 			actions.set(id, {
-				own: !!previous?.own || (typeof call.name === "string" && registered.has(call.name)),
+				own: !!previous?.own || (name !== undefined && registered.has(name)),
 				kind: kind !== "unknown" ? kind : previous?.kind ?? "unknown",
 				completed: !!previous?.completed || call.status === "completed",
 				failed: !!previous?.failed || call.status === "failed",

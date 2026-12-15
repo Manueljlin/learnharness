@@ -155,7 +155,7 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 		assert.equal(pending.requiresGrading === true, graded);
 		assert(posed.antigravityResume, "real native host published annotated authority");
 		assert.match(posed.antigravityResume.fingerprint, /^v4:/);
-		assert(verifyAcpResumePrefix({ owner: id, reference: posed.antigravityResume, messages: posed.messages, modelId: "fixture-model", thinkingLevel: "off" }));
+		assert(verifyAcpResumePrefix({ provider: "antigravity", owner: id, reference: posed.antigravityResume, messages: posed.messages, modelId: "fixture-model", thinkingLevel: "off" }));
 		assert.equal(posed.messages.filter(message => message.role === "toolResult" && message.toolName === pending.occurrence.toolName).length, 0, "no private ACK in canonical history");
 		if (graded) {
 			assert(posed.tree?.nodes.some(node => node.id === "node"));
@@ -268,7 +268,7 @@ test("cold annotated resume advances from a first answer to a distinct second po
 		assert.notEqual(second.questionId, first.questionId);
 		assert.notDeepEqual(second.occurrence, first.occurrence);
 		assert.notDeepEqual(secondPose.antigravityResume, firstPose.antigravityResume);
-		assert(verifyAcpResumePrefix({ owner: id, reference: secondPose.antigravityResume, messages: secondPose.messages, modelId: "fixture-model", thinkingLevel: "off" }));
+		assert(verifyAcpResumePrefix({ provider: "antigravity", owner: id, reference: secondPose.antigravityResume, messages: secondPose.messages, modelId: "fixture-model", thinkingLevel: "off" }));
 		assert.equal(pendingPluginQuestionOf((await get(id)).messages)?.questionId, second.questionId);
 		const beforeStale = entries().length;
 		const stale = await handleChatInput(id, { type: "plugin-question-answer", questionId: first.questionId, occurrence: first.occurrence, answer: "Stale first answer" });

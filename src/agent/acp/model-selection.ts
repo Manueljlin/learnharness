@@ -1,6 +1,7 @@
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AcpRequestOptions } from "./acp-client.ts";
+import type { AcpAgentAdapter, AcpLabels } from "./adapter.ts";
 
 export interface AcpOffer { id: string; name: string }
 export interface AcpSelect {
@@ -82,19 +83,19 @@ export function effortLevelMap(option: AcpSelect | undefined): Record<ThinkingLe
 	return map;
 }
 
-export function acpSessionId(session: unknown): string {
+export function acpSessionId(labels: AcpLabels, session: unknown): string {
 	const id = nonempty(record(session)?.sessionId);
-	if (!id) throw new Error("Antigravity did not create an ACP session.");
+	if (!id) throw new Error(`${labels.agent} did not create an ACP session.`);
 	return id;
 }
 
 /** Shared by discovery and runtime. Verify the model change before trusting
  * its effort choices (those in session/new describe the initial model only). */
-export async function setAdvertisedModel(client: AcpSelectionClient, session: unknown, modelId: string, options?: AcpRequestOptions): Promise<unknown> {
+export async function setAdvertisedModel(labels: AcpLabels, client: AcpSelectionClient, session: unknown, modelId: string, options?: AcpRequestOptions): Promise<unknown> {
 	const selector = acpModelOption(session);
-	if (!selector?.values.some((model) => model.id === modelId)) throw new Error("The selected model is not advertised by Antigravity. Refresh the model catalog.");
+	if (!selector?.values.some((model) => model.id === modelId)) throw new Error(`The selected model is not advertised by ${labels.agent}. Refresh the model catalog.`);
 	if (selector.currentValue === modelId) return session;
-	const sessionId = acpSessionId(session);
+	const sessionId = acpSessionId(labels, session);
 	if (!selector.configId) {
 		await client.request("session/set_model", { sessionId, modelId }, options);
 		// Legacy method returns no updated effort options. The previous model's
@@ -102,23 +103,26 @@ export async function setAdvertisedModel(client: AcpSelectionClient, session: un
 		return undefined;
 	}
 	const result = await client.request("session/set_config_option", { sessionId, configId: selector.configId, value: modelId }, options);
-	if (acpModelOption(result)?.currentValue !== modelId) throw new Error("Antigravity did not confirm the selected model.");
+	if (acpModelOption(result)?.currentValue !== modelId) throw new Error(`${labels.agent} did not confirm the selected model.`);
 	return { ...record(result), sessionId };
 }
 
-async function ensurePermissionMode(client: AcpSelectionClient, session: unknown, sessionId: string, options?: AcpRequestOptions): Promise<unknown> {
+async function ensurePermissionMode(agent: AcpModelSelectionAgent, client: AcpSelectionClient, session: unknown, sessionId: string, options?: AcpRequestOptions): Promise<unknown> {
+	const { labels, permissionModeValue: value } = agent;
 	const mode = configSelect(session, (option) => option.id === "mode" || option.category === "mode");
-	if (!mode?.configId || mode.currentValue === "default") return session;
-	if (!mode.values.some((value) => value.id === "default")) throw new Error("Antigravity did not offer its default permission mode.");
-	const result = await client.request("session/set_config_option", { sessionId, configId: mode.configId, value: "default" }, options);
-	if (configSelect(result, (option) => option.id === mode.configId)?.currentValue !== "default") throw new Error("Antigravity did not confirm its default permission mode.");
+	if (!mode?.configId || mode.currentValue === value) return session;
+	if (!mode.values.some((offer) => offer.id === value)) throw new Error(`${labels.agent} did not offer its ${value} permission mode.`);
+	const result = await client.request("session/set_config_option", { sessionId, configId: mode.configId, value }, options);
+	if (configSelect(result, (option) => option.id === mode.configId)?.currentValue !== value) throw new Error(`${labels.agent} did not confirm its ${value} permission mode.`);
 	return result;
 }
 
-export async function selectAntigravityModel(client: AcpSelectionClient, session: unknown, modelId: string, thinkingLevel?: ThinkingLevel, options?: AcpRequestOptions): Promise<void> {
-	const sessionId = acpSessionId(session);
-	const selected = await setAdvertisedModel(client, session, modelId, options);
-	const permitted = await ensurePermissionMode(client, selected ?? session, sessionId, options);
+export type AcpModelSelectionAgent = Pick<AcpAgentAdapter, "labels" | "permissionModeValue">;
+
+export async function selectAcpModel(agent: AcpModelSelectionAgent, client: AcpSelectionClient, session: unknown, modelId: string, thinkingLevel?: ThinkingLevel, options?: AcpRequestOptions): Promise<void> {
+	const sessionId = acpSessionId(agent.labels, session);
+	const selected = await setAdvertisedModel(agent.labels, client, session, modelId, options);
+	const permitted = await ensurePermissionMode(agent, client, selected ?? session, sessionId, options);
 	// Legacy model switching does not report the new model's effort choices.
 	const effort = selected === undefined ? undefined : acpEffortOption(permitted);
 	if (!effort?.configId) return;
@@ -132,5 +136,5 @@ export async function selectAntigravityModel(client: AcpSelectionClient, session
 	const value = thinkingLevelMap[level];
 	if (!value || value === effort.currentValue) return;
 	const result = await client.request("session/set_config_option", { sessionId, configId: effort.configId, value }, options);
-	if (acpEffortOption(result)?.currentValue !== value) throw new Error("Antigravity did not confirm the selected thinking level.");
+	if (acpEffortOption(result)?.currentValue !== value) throw new Error(`${agent.labels.agent} did not confirm the selected thinking level.`);
 }

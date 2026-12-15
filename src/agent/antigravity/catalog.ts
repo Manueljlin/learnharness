@@ -1,13 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import packageMetadata from "../../../package.json" with { type: "json" };
-import { externalCliEnv } from "../../core/auth-env.ts";
-import { AcpClient } from "../acp/acp-client.ts";
+import { probeAcpModels, runCatalogCli, type RunCatalogCli } from "../acp/catalog.ts";
+import { antigravityAdapter } from "./adapter.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
-import { assertAntigravityRuntime } from "./installation.ts";
 import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "../acp/model-selection.ts";
 
 const CATALOG_KEY = Symbol.for("lh.antigravity.models");
@@ -59,7 +53,7 @@ export function modelFromAntigravityOffer(offer: AcpOffer, effort?: AcpSelect, i
 /** Ask for per-model effort choices only. These RPCs never request inference.
  * The initial model's choices must not leak onto the rest of the catalog. */
 export async function surveyAntigravityModels(client: AcpSelectionClient, session: unknown, imageInput: boolean, budgetMs = 15_000, signal?: AbortSignal): Promise<Model<Api>[]> {
-	acpSessionId(session);
+	acpSessionId(antigravityAdapter.labels, session);
 	const modelOption = acpModelOption(session);
 	if (!modelOption?.values.length) throw new Error("Antigravity did not advertise any models.");
 	const efforts = new Map<string, AcpSelect | undefined>();
@@ -72,7 +66,7 @@ export async function surveyAntigravityModels(client: AcpSelectionClient, sessio
 			const remaining = deadline - Date.now();
 			if (remaining <= 0 || signal?.aborted) break;
 			try {
-				selected = await setAdvertisedModel(client, selected, model.id, { timeoutMs: remaining, signal });
+				selected = await setAdvertisedModel(antigravityAdapter.labels, client, selected, model.id, { timeoutMs: remaining, signal });
 				efforts.set(model.id, acpEffortOption(selected));
 			} catch {
 				// A failed switch may have changed the session already. Stop rather
@@ -84,10 +78,7 @@ export async function surveyAntigravityModels(client: AcpSelectionClient, sessio
 	return modelOption.values.map((model) => modelFromAntigravityOffer(model, efforts.get(model.id), imageInput));
 }
 
-export type RunCatalogCli = (binary: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
-const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, {
-	...options, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
-});
+export type { RunCatalogCli } from "../acp/catalog.ts";
 
 export class AntigravityCatalogRetirementError extends Error {
 	constructor() { super("Could not confirm that the Antigravity metadata process stopped."); }
@@ -95,32 +86,12 @@ export class AntigravityCatalogRetirementError extends Error {
 
 /** Use the user's installed, unmodified CLI and its native sign-in. No
  * authenticate, session/prompt, MCP tools, or credential-file inspection. */
-export async function probeAntigravityModels(binary: string, run: RunCatalogCli = runCatalogCli, signal?: AbortSignal): Promise<Model<Api>[]> {
-	const cwd = await mkdtemp(join(tmpdir(), "lh-agy-catalog-"));
-	let client: AcpClient | undefined;
-	try {
-		signal?.throwIfAborted();
-		const child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
-		// Group ownership follows only our own detached spawn, not an injected
-		// runner. Retire its worker(s), not just the ACP supervisor.
-		client = new AcpClient(child, () => false, run === runCatalogCli);
-		const initialized = await client.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean }; sessionCapabilities?: { close?: unknown } } }>("initialize", {
-			protocolVersion: 1,
-			clientCapabilities: {},
-			clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
-		}, { timeoutMs: 90_000, signal });
-		assertAntigravityRuntime(initialized);
-		const session = await client.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 90_000, signal });
-		const models = await surveyAntigravityModels(client, session, initialized.agentCapabilities?.promptCapabilities?.image === true, 15_000, signal);
-		signal?.throwIfAborted();
-		const close = initialized.agentCapabilities?.sessionCapabilities?.close;
-		if (close && typeof close === "object" && !Array.isArray(close)) await client.closeSession(acpSessionId(session));
-		signal?.throwIfAborted();
-		return models;
-	} finally {
-		// Failure to establish retirement invalidates the discovered offers.
-		// Do not remove the scratch cwd while an owned writer may remain.
-		if (client && !await client.closeAndWait()) throw new AntigravityCatalogRetirementError();
-		await rm(cwd, { recursive: true, force: true }).catch(() => {});
-	}
+export function probeAntigravityModels(binary: string, run: RunCatalogCli = runCatalogCli, signal?: AbortSignal): Promise<Model<Api>[]> {
+	return probeAcpModels(antigravityAdapter, binary, {
+		run,
+		scratchPrefix: "lh-agy-catalog-",
+		survey: (client, session, imageInput, surveySignal) => surveyAntigravityModels(client, session, imageInput, 15_000, surveySignal),
+		retirementError: () => new AntigravityCatalogRetirementError(),
+		signal,
+	});
 }

@@ -1,4 +1,3 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,21 +16,17 @@ import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
-import { getAntigravityBinary } from "../antigravity/binary.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
-import { antigravityRuntimeAllowed } from "../antigravity/catalog.ts";
-import { AntigravityError } from "../antigravity/constants.ts";
-import { assertAntigravityRuntime } from "../antigravity/installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
-import { selectAntigravityModel } from "./model-selection.ts";
+import { selectAcpModel } from "./model-selection.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
+import type { AcpAgentAdapter, RunAcpBinary } from "./adapter.ts";
+import { acpAdapterFor } from "./registry.ts";
 
-export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
-export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
+export type { RunAcpBinary, RunAcpBinaryOptions } from "./adapter.ts";
 
 const CANCEL_GRACE_MS = 5_000;
-export const ACP_ARGS = ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session"];
 
 export function acpStopReason(reason: string | undefined): Exclude<StopReason, "pending" | "toolUse"> {
 	switch (reason) {
@@ -42,19 +37,7 @@ export function acpStopReason(reason: string | undefined): Exclude<StopReason, "
 	}
 }
 
-const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model catalog is unavailable";
-const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
-const APP_STOP_UNCONFIRMED = "Antigravity did not confirm the application-ended native turn; its session cannot be safely resumed";
-const UNSYNCHRONIZED_END = "Antigravity finished with an unsynchronized native session; its session cannot be safely resumed";
 class NativeResumeUnavailable extends Error {}
-
-export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
-	if (!antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
-	const binary = getAntigravityBinary();
-	// On POSIX the owned group includes AGY's per-session worker. Never send
-	// group signals to an injected runner or an arbitrary existing process.
-	return binary ? spawn(binary, args, { cwd: options.cwd, env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true }) : null;
-}
 
 export function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow" | "cliContextUsed"> {
 	return {
@@ -77,15 +60,8 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 }
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
-export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
-	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
-	// A display title is not an identity. Native AGY may omit the name;
-	// such a permission request cannot be safely approved by this host.
-	const names = activeTools.map(tool => `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`);
-	if (typeof toolCall?.name !== "string" || !names.includes(toolCall.name)) return false;
-	// The observed native "Run <exact name>" title cannot authorize a
-	// call, but an explicit conflicting registered identity is a refusal.
-	return !names.some(name => name !== toolCall.name && toolCall.title === `Run ${name}`);
+export function isLearnHarnessPermissionRequest(adapter: Pick<AcpAgentAdapter, "qualifiedToolName" | "permitsToolCall">, params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
+	return adapter.permitsToolCall(params.toolCall, activeTools.map(tool => adapter.qualifiedToolName(tool.name)));
 }
 
 interface LiveAcpChatSession {
@@ -192,9 +168,9 @@ function hash(value: unknown): string {
 function legacyFingerprint(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[]): string {
 	return hash({ version: 2, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, prompt: config.systemPrompt, tools: config.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) });
 }
-function resumeScratchCwd(owner: string): string {
+function resumeScratchCwd(prefix: string, owner: string): string {
 	const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, owner])).digest("hex");
-	return join(tmpdir(), `lh-agy-acp-${scratchId}`);
+	return join(tmpdir(), `${prefix}${scratchId}`);
 }
 function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string, annotations: readonly unknown[]): string {
 	return hash({ version: annotations.length ? 4 : 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages), ...(annotations.length ? { annotations } : {}) });
@@ -222,6 +198,8 @@ function fingerprintMatches(chatId: string, ref: AntigravityResumeReference, con
  * Legacy v2 additionally needs the exact prior prompt/registry and is not
  * usable as standalone authority at a settled-pose read boundary. */
 export function verifyAcpResumePrefix(input: {
+	/** Provider of the native agent that owns the reference. */
+	provider: string;
 	owner: string;
 	reference: AntigravityResumeReference | undefined;
 	messages: readonly AgentMessage[];
@@ -229,12 +207,14 @@ export function verifyAcpResumePrefix(input: {
 	thinkingLevel: ThinkingLevel;
 }): boolean {
 	const { owner, reference, messages, modelId, thinkingLevel } = input;
+	const adapter = acpAdapterFor(input.provider);
+	if (!adapter) return false;
 	try {
 		const canonical = canonicalMessages(messages);
 		if (!owner || !validAntigravityResume(reference, canonical.length) || reference.messageCount !== canonical.length) return false;
 		const annotations = annotatedBindings(canonical);
 		const match = /^v([34]):([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(reference.fingerprint);
-		return !!match && match[1] === (annotations.length ? "4" : "3") && resumeBinding(owner, reference.sessionId, { cwd: resumeScratchCwd(owner), modelId, thinkingLevel }, canonical, match[2]!, match[3]!, annotations) === match[4];
+		return !!match && match[1] === (annotations.length ? "4" : "3") && resumeBinding(owner, reference.sessionId, { cwd: resumeScratchCwd(adapter.scratchPrefix, owner), modelId, thinkingLevel }, canonical, match[2]!, match[3]!, annotations) === match[4];
 	} catch { return false; }
 }
 
@@ -393,6 +373,8 @@ function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendin
 }
 
 export interface AcpFrontendOptions {
+	/** Native agent adapter. Defaults to the one registered for the model's provider. */
+	adapter?: AcpAgentAdapter;
 	/** Unique live/candidate ownership key (service instance + record, for managed agents). */
 	chatId?: string;
 	/** Host-only durable binding identity. Must name the same actual record across
@@ -445,7 +427,16 @@ type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>
 export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: AssistantMessage["usage"], model: string) => void) | AcpFrontendOptions, runAcpArg?: RunAcpBinary): Agent {
 	const opts: AcpFrontendOptions = typeof onUsageOrOpts === "function" ? { onUsage: onUsageOrOpts, runAcp: runAcpArg } : onUsageOrOpts ?? {};
 	const { chatId, onUsage, acquireRequest } = opts;
-	const runAcp = opts.runAcp ?? defaultRunAcp;
+	const adapter = opts.adapter ?? acpAdapterFor(base.state.model.provider);
+	if (!adapter) throw new Error(`No native ACP agent is registered for provider ${base.state.model.provider}`);
+	const { labels } = adapter;
+	// Only the adapter's own launch owns a process group; an injected runner never does.
+	const ownLaunch = !opts.runAcp;
+	const runAcp = opts.runAcp ?? adapter.spawn;
+	const RUNTIME_UNAVAILABLE = `${labels.agent} is not enabled or the native model catalog is unavailable`;
+	const RETIREMENT_FAILED = `${labels.agent} process retirement could not be confirmed; its native session cannot be safely resumed`;
+	const APP_STOP_UNCONFIRMED = `${labels.agent} did not confirm the application-ended native turn; its session cannot be safely resumed`;
+	const UNSYNCHRONIZED_END = `${labels.agent} finished with an unsynchronized native session; its session cannot be safely resumed`;
 	let resumeReference = opts.resume;
 	const listeners = new Set<Listener>();
 	const steering: AgentMessage[] = [];
@@ -610,7 +601,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				for (const message of messages) await append(message);
 				promptAdmitted = false;
 				await applyPreparation();
-				if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
+				if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error(`${labels.agent} cannot change a model during a running prompt`);
 				const blocks = buildAcpPromptBlocks(state.messages.slice(before));
 				if (!hasAcpPromptContent(blocks)) return;
 				await acquire();
@@ -635,8 +626,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			};
 			// Local preparation/refusal does not modify native history. Preserve
 			// the old reference until we prove a mismatch or begin native setup.
-			if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
-			if (opts.resumeOwner !== undefined && (!chatId || !opts.resumeOwner)) throw new Error("Antigravity durable resume requires a scoped host owner");
+			if (ownLaunch && !adapter.runtimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
+			if (opts.resumeOwner !== undefined && (!chatId || !opts.resumeOwner)) throw new Error(`${labels.agent} durable resume requires a scoped host owner`);
 			const resumeOwner = opts.resumeOwner ?? chatId;
 			await applyPreparation();
 			const tools = state.tools;
@@ -647,17 +638,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// The native session's workspace is stable across resumes but never
 			// reused from disk: an existing directory (including a symlink or
 			// crash remnant) causes exclusive mkdir to fail closed.
-			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
+			const tempDir = resumeScratchCwd(adapter.scratchPrefix, resumeOwner ?? randomUUID());
 			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
 			const canonical = canonicalMessages(state.messages);
 			const handoff = opts.historyHandoff;
-			if (handoff && (!chatId || !opts.invalidateResume || !Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length)) throw new Error("Antigravity history handoff requires a durable owner and exact input boundary");
+			if (handoff && (!chatId || !opts.invalidateResume || !Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length)) throw new Error(`${labels.agent} history handoff requires a durable owner and exact input boundary`);
 			const isCompaction = (message: AgentMessage) => message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction";
 			const prompt = (input: readonly AgentMessage[], history: AcpContentBlock[] = [], legacySideBefore?: string): AcpContentBlock[] => {
 				const cargo = buildAcpPromptBlocks(input);
 				if (!opts.sidePromptContext) return [...history, ...cargo];
 				const { after } = opts.sidePromptContext;
-				if (!chatId || !opts.resumeOwner || !opts.invalidateResume || tools.length || opts.pendingExternalInput || opts.beforeExternalInputMutation || input.length !== 1 || input[0]?.role !== "user" || !hasAcpPromptContent(cargo)) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
+				if (!chatId || !opts.resumeOwner || !opts.invalidateResume || tools.length || opts.pendingExternalInput || opts.beforeExternalInputMutation || input.length !== 1 || input[0]?.role !== "user" || !hasAcpPromptContent(cargo)) throw new Error(`${labels.agent} side context requires one new side-thread question and an exact native owner`);
 				return [...history, ...(legacySideBefore ? [{ type: "text" as const, text: legacySideBefore }] : []), ...cargo, ...(after ? [{ type: "text" as const, text: after }] : [])];
 			};
 			const archive = (start: number) => canonical.slice(start, handoff?.inputStart).filter((_message, index) => !handoff?.omitHistoryIndices?.has(start + index));
@@ -696,7 +687,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (!intervening.length) {
 						const pure = synchronizedDelta(prefix, delta, pending, externalNames, opts.pendingExternalInput);
 						if (pure) {
-							if (!handoff && opts.sidePromptContext?.before) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
+							if (!handoff && opts.sidePromptContext?.before) throw new Error(`${labels.agent} side context requires one new side-thread question and an exact native owner`);
 							resumeBlocks = prompt(pure);
 						}
 					} else if (handoff && !opts.pendingExternalInput && !delta.some(isCompaction)) {
@@ -722,31 +713,31 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			const freshBlocks = () => {
 				if (!handoff) {
-					if (resumeRef) { invalidate(); throw new Error("Antigravity saved session does not match this chat or its current context"); }
-					if (opts.pendingExternalInput) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
-					if (canonical.some(message => message.role === "assistant" || message.role === "toolResult" || isCompaction(message))) throw new Error("Antigravity cannot continue this history without a synchronized native session");
+					if (resumeRef) { invalidate(); throw new Error(`${labels.agent} saved session does not match this chat or its current context`); }
+					if (opts.pendingExternalInput) throw new Error(`${labels.agent} cannot answer an external input without a synchronized native session`);
+					if (canonical.some(message => message.role === "assistant" || message.role === "toolResult" || isCompaction(message))) throw new Error(`${labels.agent} cannot continue this history without a synchronized native session`);
 					return prompt(canonical, [], opts.sidePromptContext?.before);
 				}
 				const history = archive(0);
 				const currentTail = canonical.slice(handoff.inputStart);
 				const currentInput = withoutFailedAssistants(currentTail).filter(message => !isCompaction(message));
-				if (currentInput.some(message => message.role === "assistant")) throw new Error("Antigravity could not separate the current input from its conversation history");
+				if (currentInput.some(message => message.role === "assistant")) throw new Error(`${labels.agent} could not separate the current input from its conversation history`);
 				let preparedInput: AcpHistoryHandoffOptions["preparedInput"];
 				if (opts.pendingExternalInput) {
 					const answer = currentInput[0];
 					const owner = withoutFailedAssistants(history).at(-1);
-					if (owner?.role !== "assistant" || opts.preparedExternalInput === undefined || !opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput) || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Antigravity external input authority is no longer current");
+					if (owner?.role !== "assistant" || opts.preparedExternalInput === undefined || !opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput) || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error(`${labels.agent} external input authority is no longer current`);
 					const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
 					preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
 				}
 				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
-				if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
+				if (!cargo) throw new Error(`The required ${labels.agent} handoff context does not fit or its pending input is no longer available`);
 				return prompt(currentInput, cargo);
 			};
 			let blocks = resumeBlocks ?? freshBlocks();
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
-				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
+				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error(`The previous ${labels.agent} process did not stop; its session cannot be safely resumed`);
 				await mkdir(tempDir, { mode: 0o700 });
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
@@ -767,9 +758,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					return cleanPromise;
 				};
 				try {
-					if (tools.length) mcp = await createDirectMcpServer(tools);
+					if (tools.length) mcp = await createDirectMcpServer(tools, adapter);
 					signal.throwIfAborted();
-					if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
+					if (ownLaunch && !adapter.runtimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 					if (chatId && (liveChatSessions.has(chatId) || retiringSessions.has(chatId))) throw new Error(RETIREMENT_FAILED);
 					const env = externalCliEnv();
 					if (!mutationStarted) {
@@ -777,9 +768,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						// precede the host acceptance. No await through consumption and spawn.
 						let durableAnswerAccepted = false;
 						if (opts.beforeExternalInputMutation) {
-							if (!opts.pendingExternalInput || !chatId || (!target && !handoff)) throw new Error("Antigravity external input authority is no longer current");
+							if (!opts.pendingExternalInput || !chatId || (!target && !handoff)) throw new Error(`${labels.agent} external input authority is no longer current`);
 							const durable = !!opts.invalidateResume;
-							if (durable ? !opts.resumeOwner || resumeReference !== resumeRef : !target || ephemeralReferences.get(chatId) !== target) throw new Error("Antigravity external input authority is no longer current");
+							if (durable ? !opts.resumeOwner || resumeReference !== resumeRef : !target || ephemeralReferences.get(chatId) !== target) throw new Error(`${labels.agent} external input authority is no longer current`);
 							// Same atomic acceptance whether the native conversation is
 							// resumed or rebuilt. A fallback never accepts the answer twice.
 							opts.beforeExternalInputMutation(resumeRef);
@@ -788,18 +779,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						invalidate(durableAnswerAccepted);
 						mutationStarted = true;
 					}
-					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
-					if (!child) throw new Error(AntigravityError.NotInstalled);
-					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
+					const child = runAcp([...adapter.sessionArgs], { cwd: tempDir, env });
+					if (!child) throw new Error(adapter.notInstalledMessage);
+					client = new AcpClient(child, labels, undefined, ownLaunch && process.platform !== "win32");
 					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object; close?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
-					assertAntigravityRuntime(initialized);
-					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error("Antigravity does not advertise HTTP MCP support");
-					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error("Antigravity does not advertise native session resume");
+					adapter.assertRuntime(initialized);
+					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`${labels.agent} does not advertise HTTP MCP support`);
+					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error(`${labels.agent} does not advertise native session resume`);
 					const canCloseSession = isRecord(initialized.agentCapabilities?.sessionCapabilities?.close);
-					if (chatId && !canCloseSession) throw new Error("Antigravity does not advertise native session close required for resume");
-					// AGY defaults to lazy MCP discovery; request only our configured
-					// server eagerly on both new and resume, not global eager loading.
-					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt || mcp ? { _meta: { antigravity: { ...(systemPrompt ? { systemPrompt: { append: systemPrompt } } : {}), ...(mcp ? { eagerMcpServers: [ACP_MCP_SERVER_NAME] } : {}) } } } : {}) };
+					if (chatId && !canCloseSession) throw new Error(`${labels.agent} does not advertise native session close required for resume`);
+					const meta = adapter.sessionMeta({ systemPrompt, mcpServerName: mcp ? ACP_MCP_SERVER_NAME : undefined });
+					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(meta ? { _meta: meta } : {}) };
 					let created: { sessionId?: string };
 					if (target) {
 						// Resume restores native history and reconnects the current MCP
@@ -808,16 +798,16 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						try { restored = await client.request<Record<string, unknown>>("session/resume", { ...setup, sessionId: target.sessionId }, { signal, timeoutMs: 90_000 }); }
 						catch (error) {
 							if (signal.aborted) throw error;
-							throw new NativeResumeUnavailable("Antigravity could not resume the saved session");
+							throw new NativeResumeUnavailable(`${labels.agent} could not resume the saved session`);
 						}
-						if (!validResumeResponse(restored, target.sessionId)) throw new NativeResumeUnavailable("Antigravity did not confirm the restored session");
+						if (!validResumeResponse(restored, target.sessionId)) throw new NativeResumeUnavailable(`${labels.agent} did not confirm the restored session`);
 						created = { ...restored, sessionId: target.sessionId };
 					} else {
 						created = await client.request<{ sessionId?: string }>("session/new", setup, { signal, timeoutMs: 90_000 });
 					}
-					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error("agy acp returned no session id");
-					if (chatId && (created.sessionId.length > 1024 || /[\u0000-\u001f\u007f]/.test(created.sessionId))) throw new Error("agy acp returned an invalid session id");
-					await selectAntigravityModel(client, created, model.id, level, { signal });
+					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error(`${labels.process} returned no session id`);
+					if (chatId && (created.sessionId.length > 1024 || /[\u0000-\u001f\u007f]/.test(created.sessionId))) throw new Error(`${labels.process} returned an invalid session id`);
+					await selectAcpModel(adapter, client, created, model.id, level, { signal });
 					// A fresh native setup must complete authenticated discovery of
 					// this run's exact registry before any prompt can be admitted.
 					await mcp?.waitForToolList(signal);
@@ -839,10 +829,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());
-			if (agyDiagnosticEnabled()) actionDiagnostics = createAgyActionDiagnostics(tools.map(tool => `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`));
+			if (agyDiagnosticEnabled()) actionDiagnostics = createAgyActionDiagnostics(tools.map(tool => adapter.qualifiedToolName(tool.name)), adapter.toolCallName);
 			live.client.setPermissionHandler(params => {
 				if (dispatched && params.sessionId === live?.sessionId) actionDiagnostics?.observe(params.toolCall);
-				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params, tools);
+				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(adapter, params, tools);
 			});
 			signal.throwIfAborted();
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
@@ -937,7 +927,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (!signal.aborted && !uncertain) {
 						if (assistant) {
 							const next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults: [message], context: context(), newMessages: state.messages.slice(initialCount) }, signal) ?? await base.prepareNextTurn?.(signal);
-							if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
+							if (next?.context || next?.model || next?.thinkingLevel) throw new Error(`${labels.agent} cannot replace a live native session context`);
 							if (next?.messages) steering.push(...next.messages);
 						}
 						// Validate the prospective post-tool context and run worker
@@ -947,7 +937,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						const nextContext = context();
 						nextContext.messages.push(...steering);
 						const prepared = await base.prepareRequest?.({ context: nextContext, model, thinkingLevel: level }, signal);
-						if (prepared?.context || prepared?.model || prepared?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
+						if (prepared?.context || prepared?.model || prepared?.thinkingLevel) throw new Error(`${labels.agent} cannot replace a live native session context`);
 						await acquire();
 					}
 					return false;
@@ -1004,7 +994,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			if (inTool && !signal.aborted) {
 				uncertain = true;
 				bufferedUpdates.length = 0;
-				throw new Error("Antigravity ended the prompt before its MCP tool response settled");
+				throw new Error(`${labels.agent} ended the prompt before its MCP tool response settled`);
 			}
 			await live.mcp?.endTurn();
 			await updateTail;
@@ -1020,7 +1010,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			let closeAcknowledged = false;
 			if (successfulNativeEnd && live.canCloseSession) {
 				try { await live.client.closeSession(live.sessionId); closeAcknowledged = true; }
-				catch { uncertain = true; throw new Error("Antigravity did not acknowledge native session close"); }
+				catch { uncertain = true; throw new Error(`${labels.agent} did not acknowledge native session close`); }
 			}
 			// Retire before reporting successful settlement, even for one-shot
 			// runs. Do not publish history from an unresolved writer.
@@ -1041,7 +1031,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const silentReply = reason === "stop" && opts.requireVisibleReply && !toolStarts && ![...state.messages.slice(initialCount), current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
 			if (silentReply) reason = "error";
 			if (silentReply || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
-				await finishTurn(await flushAssistant(reason, silentReply ? "Antigravity ended the turn without a reply or question" : reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
+				await finishTurn(await flushAssistant(reason, silentReply ? `${labels.agent} ended the turn without a reply or question` : reason === "error" ? `${labels.agent} did not complete the request` : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
 			} else {
 				const assistant = state.messages.slice(initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {

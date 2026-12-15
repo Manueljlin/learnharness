@@ -467,7 +467,7 @@ export async function handleChatInput(
 		// delta estimator does not count intervening other-provider responses.
 		if (nativePromptAdmitted || !reference || live.slice(reference.messageCount).some(message => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"))
 			return nativeSideBudget(live, modelId, 0, nativePromptAdmitted);
-		const proved = verifyAcpResumePrefix({ owner: chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: conversationEngine.level ?? "off" });
+		const proved = verifyAcpResumePrefix({ provider: conversationEngine.model.provider, owner: chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: conversationEngine.level ?? "off" });
 		return nativeSideBudget(live, modelId, proved ? reference.messageCount : 0, false);
 	};
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
@@ -1063,7 +1063,7 @@ export async function handleChatInput(
 				// Publish its verified identity after every durable settlement write
 				// and before relinquishing turn ownership.
 				if (nativeAcp) {
-					settleNativeResume(stores.chatStore, chatId, { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }, isAborted, stamped);
+					settleNativeResume(stores.chatStore, chatId, { provider: engine.model.provider, modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }, isAborted, stamped);
 				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.

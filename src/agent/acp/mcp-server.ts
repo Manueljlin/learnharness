@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, JsonObject, TextContent, ToolCall } from "@earendil-works/pi-ai";
 import { ListToolsResultSchema, type CallToolResult, type Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
+import type { AcpAgentAdapter } from "./adapter.ts";
 import { agyDiagnostic, agyDiagnosticEnabled } from "./diagnostics.ts";
 
 export const ACP_MCP_SERVER_NAME = "learnharness";
@@ -271,7 +272,10 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): b
  * a reliable model-issued batch boundary, so queued calls cannot be treated
  * as sibling calls after a clean stop.
  */
-export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[]): Promise<DirectMcpServer> {
+export type McpServerAgent = Pick<AcpAgentAdapter, "labels" | "toolCallIdPrefix">;
+
+export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[], agent: McpServerAgent): Promise<DirectMcpServer> {
+	const label = agent.labels.agent;
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const expected = Buffer.from(authorization);
 	// Snapshot the precise wire registry once. The native client discovers it
@@ -314,7 +318,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 
 	const notifySetup = () => { for (const check of setupWaiters) check(); };
 	const failSetup = (message: string) => {
-		setupFailure ??= new Error(`Antigravity MCP setup failed: ${message}`);
+		setupFailure ??= new Error(`${label} MCP setup failed: ${message}`);
 		notifySetup();
 	};
 
@@ -334,8 +338,8 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			else if (listed && pendingSetupRequests === 0) settle();
 		};
 		const timer = setTimeout(() => settle(new Error(listed
-			? "Antigravity MCP setup requests did not finish before admission"
-			: "Antigravity did not fetch the current LearnHarness MCP tool list during session setup")), timeoutMs);
+			? `${label} MCP setup requests did not finish before admission`
+			: `${label} did not fetch the current LearnHarness MCP tool list during session setup`)), timeoutMs);
 		setupWaiters.add(check);
 		signal.addEventListener("abort", check, { once: true });
 		check();
@@ -408,13 +412,13 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		} catch (error) {
 			if (error instanceof RequestBodyTooLarge) {
 				reject("bodyLimit");
-				failTransport("Antigravity MCP request body too large");
+				failTransport(`${label} MCP request body too large`);
 				res.setHeader("Connection", "close");
 				sendJson(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large" } });
 				return;
 			}
 			reject("parseError");
-			failTransport("Antigravity MCP request could not be parsed");
+			failTransport(`${label} MCP request could not be parsed`);
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 			return;
 		}
@@ -424,7 +428,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		if (!isObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" ||
 			(rpc.id !== undefined && (!isRpcId(rpc.id) || rpc.id === null))) {
 			reject("invalidEnvelope");
-			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport("Invalid Antigravity MCP request envelope");
+			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport(`Invalid ${label} MCP request envelope`);
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
 		}
@@ -432,14 +436,14 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		const params = isObject(rpc.params) ? rpc.params : undefined;
 		if (method === "tools/call" && beforeAdmission) {
 			reject("beforeAdmission");
-			failSetup("Antigravity sent an MCP tool call before prompt admission");
+			failSetup(`${label} sent an MCP tool call before prompt admission`);
 		}
 
 		// Notifications (no id) get 202 Accepted immediately.
 		if (id === undefined) {
 			if (method === "tools/call") {
 				reject("missingRequestId");
-				failTransport("Antigravity sent an MCP tool call without a request id");
+				failTransport(`${label} sent an MCP tool call without a request id`);
 			}
 			if (method === "notifications/cancelled" && isActive() && isRpcId(params?.requestId)) {
 				turn?.requests.get(params.requestId)?.abort();
@@ -514,12 +518,12 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			if (res.writableFinished) return;
 			reject("responseDisconnected");
 			controller.abort();
-			if (!turn.controller.signal.aborted && (started || turn.accepting)) failTurn(turn, new Error("Antigravity MCP tool response disconnected"));
+			if (!turn.controller.signal.aborted && (started || turn.accepting)) failTurn(turn, new Error(`${label} MCP tool response disconnected`));
 		};
 		res.on("close", onDisconnect);
 		res.on("error", onDisconnect);
 		if (res.destroyed) onDisconnect();
-		const toolCall: ToolCall = { type: "toolCall", id: `agy_${randomUUID()}`, name, arguments: args as JsonObject };
+		const toolCall: ToolCall = { type: "toolCall", id: `${agent.toolCallIdPrefix}${randomUUID()}`, name, arguments: args as JsonObject };
 		const work = turn.tail.then(async () => {
 			if (!isActive() || signal.aborted) {
 				reject("queuedAborted");
@@ -546,7 +550,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 				if (shouldStop) turn.accepting = false;
 				sent = reply(toMcpResult(outcome)) && await responseFinished(res, turn.controller.signal);
 				if (sent) callResponses++;
-				if (!sent && !turn.controller.signal.aborted) failTurn(turn, new Error("Antigravity MCP tool response was not delivered"));
+				if (!sent && !turn.controller.signal.aborted) failTurn(turn, new Error(`${label} MCP tool response was not delivered`));
 			} catch (error) {
 				reject("observerOrResponseFailure");
 				failTurn(turn, error);

@@ -7,6 +7,7 @@ import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
 import { createDirectMcpServer, type DirectMcpCallbacks, type DirectMcpServer } from "../src/agent/acp/mcp-server.ts";
+import { antigravityAdapter } from "../src/agent/antigravity/adapter.ts";
 
 function deferred() {
 	let resolve!: () => void;
@@ -81,7 +82,7 @@ test("opt-in MCP diagnostics aggregate admission and call outcomes without raw p
 	let server: DirectMcpServer | undefined;
 	try {
 		const fixture: AgentTool<any> = { ...tool("DO_NOT_LOG_REGISTERED_NAME", async () => ok), parameters: Type.Object({ count: Type.Number({ description: "DO_NOT_LOG_SCHEMA_DESCRIPTION" }) }) };
-		server = await createDirectMcpServer([fixture]);
+		server = await createDirectMcpServer([fixture], antigravityAdapter);
 		await activate(server, [fixture], callbacks());
 		assert.equal((await rpc(server).call(fixture.name, { count: 1 })).isError, false);
 		assert.equal((await rpc(server).call(fixture.name, { count: "DO_NOT_LOG_ARGUMENT" })).isError, true);
@@ -106,7 +107,7 @@ test("opt-in MCP diagnostics aggregate admission and call outcomes without raw p
 		assert.ok(!output.includes(server.mcpServer.url));
 		assert.ok(!output.includes(server.mcpServer.headers[0]!.value));
 		delete process.env.LH_AGY_DIAGNOSTICS;
-		const quiet = await createDirectMcpServer([fixture]);
+		const quiet = await createDirectMcpServer([fixture], antigravityAdapter);
 		try {
 			await activate(quiet, [fixture], callbacks());
 			assert.equal((await rpc(quiet).call(fixture.name, { count: 1 })).isError, false);
@@ -123,7 +124,7 @@ test("opt-in MCP diagnostics aggregate admission and call outcomes without raw p
 
 test("only a completed valid tool-list response on the current server admits the exact advertised registry", async () => {
 	const fixture = tool("fixture", async () => ok);
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const signal = new AbortController().signal;
 		assert.throws(() => server.beginTurn([fixture], callbacks()), /tool list was not fetched/);
@@ -162,7 +163,7 @@ for (const [label, earlyCall] of [
 	test(`an authenticated ${label} tool call before admission permanently fails setup`, async () => {
 		let executions = 0;
 		const fixture = tool("fixture", async () => { executions++; return ok; });
-		const server = await createDirectMcpServer([fixture]);
+		const server = await createDirectMcpServer([fixture], antigravityAdapter);
 		try {
 			const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
 			const early = await fetch(server.mcpServer.url, { method: "POST", headers, body: JSON.stringify(earlyCall) });
@@ -182,7 +183,7 @@ for (const [label, earlyCall] of [
 
 test("an early tool call after list readiness but before beginTurn still prevents admission", async () => {
 	const fixture = tool("fixture", async () => ok);
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		await (await listTools(server)).text();
 		await server.waitForToolList(new AbortController().signal);
@@ -196,7 +197,7 @@ test("an early tool call after list readiness but before beginTurn still prevent
 test("a setup POST with an incomplete body cannot race the tool list admission", { timeout: 3_000 }, async () => {
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
 		const req = request(server.mcpServer.url, { method: "POST", headers: { ...headers, Expect: "100-continue" } });
@@ -221,7 +222,7 @@ test("a setup POST with an incomplete body cannot race the tool list admission",
 });
 
 test("closing an unlisted MCP server interrupts setup readiness", async () => {
-	const server = await createDirectMcpServer([]);
+	const server = await createDirectMcpServer([], antigravityAdapter);
 	const wait = server.waitForToolList(new AbortController().signal);
 	const rejected = assert.rejects(wait, /closed during setup/);
 	await server.close();
@@ -231,7 +232,7 @@ test("closing an unlisted MCP server interrupts setup readiness", async () => {
 test("direct MCP requires its private bearer token and refuses foreign origins", async () => {
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		assert.equal(new URL(server.mcpServer.url).hostname, "127.0.0.1");
 		await activate(server, [fixture], callbacks());
@@ -255,7 +256,7 @@ test("harmless discovery is inert, but an invalid tool transport call revokes na
 	let executions = 0;
 	const errors: Error[] = [];
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		await activate(server, [fixture], callbacks({ onTransportFailure: error => { errors.push(error); } }));
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
@@ -279,7 +280,7 @@ test("harmless discovery is inert, but an invalid tool transport call revokes na
 test("authenticated oversized MCP bodies are rejected before tool execution", { timeout: 5_000 }, async () => {
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
 		const oversized = 17 * 1024 * 1024;
@@ -297,7 +298,7 @@ test("authenticated oversized MCP bodies are rejected before tool execution", { 
 		// the chunked-upload assertion. The server may close its socket while
 		// the client is still writing; either a 413 or expected write reset
 		// is acceptable only with the specific body-limit failure latched.
-		const chunkedServer = await createDirectMcpServer([fixture]);
+		const chunkedServer = await createDirectMcpServer([fixture], antigravityAdapter);
 		try {
 			const chunkedHeaders = Object.fromEntries(chunkedServer.mcpServer.headers.map(({ name, value }) => [name, value]));
 			const chunked = request(chunkedServer.mcpServer.url, { method: "POST", headers: { ...chunkedHeaders, "Transfer-Encoding": "chunked" } });
@@ -318,7 +319,7 @@ test("authenticated oversized MCP bodies are rejected before tool execution", { 
 		} finally {
 			await chunkedServer.close();
 		}
-		const activeServer = await createDirectMcpServer([fixture]);
+		const activeServer = await createDirectMcpServer([fixture], antigravityAdapter);
 		try {
 			const errors: Error[] = [];
 			await activate(activeServer, [fixture], callbacks({ onTransportFailure: error => { errors.push(error); } }));
@@ -357,7 +358,7 @@ test("direct MCP uses native argument preparation, validation, hooks and result 
 			return { ...ok, structuredContent: { count: args.count }, isError: true };
 		},
 	};
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const client = rpc(server);
 		const base = callbacks();
@@ -414,7 +415,7 @@ test("a rejected pose can retry but a clean stop revokes queued and idle MCP cal
 	});
 	const effect = tool("effect", async () => { sideEffects++; return ok; });
 	const tools = [question, effect];
-	const server = await createDirectMcpServer(tools);
+	const server = await createDirectMcpServer(tools, antigravityAdapter);
 	try {
 		const client = rpc(server);
 		await activate(server, tools, callbacks({
@@ -460,7 +461,7 @@ test("endTurn aborts and drains even a noncooperative tool without late callback
 		await release.promise;
 		return ok;
 	});
-	const server = await createDirectMcpServer([slow]);
+	const server = await createDirectMcpServer([slow], antigravityAdapter);
 	try {
 		const client = rpc(server);
 		await activate(server, [slow], callbacks({
@@ -477,7 +478,7 @@ test("endTurn aborts and drains even a noncooperative tool without late callback
 		assert.equal(outcomes[0]?.isError, true);
 		const next = tool("next", async () => ok);
 		let nextEnds = 0;
-		const nextServer = await createDirectMcpServer([next]);
+		const nextServer = await createDirectMcpServer([next], antigravityAdapter);
 		try {
 			await activate(nextServer, [next], callbacks({ onToolEnd: () => { nextEnds++; } }));
 			lateUpdate?.(ok);
@@ -499,7 +500,7 @@ test("endTurn aborts and drains even a noncooperative tool without late callback
 test("a request whose body crosses a turn boundary never executes against new handlers", { timeout: 3_000 }, async () => {
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
 		await activate(server, [fixture], callbacks());
@@ -512,7 +513,7 @@ test("a request whose body crosses a turn boundary never executes against new ha
 		// method and arguments have not arrived yet.
 		await continued;
 		await server.endTurn();
-		const next = await createDirectMcpServer([fixture]);
+		const next = await createDirectMcpServer([fixture], antigravityAdapter);
 		try {
 			await activate(next, [fixture], callbacks());
 			const body = JSON.stringify({ jsonrpc: "2.0", id: 123, method: "tools/call", params: { name: fixture.name, arguments: {} } });
@@ -553,7 +554,7 @@ test("disconnect during an admitted call revokes the turn and settles the failed
 		await release.promise;
 		return ok;
 	});
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		await activate(server, [fixture], callbacks({
 			onToolEnd: outcome => { outcomes.push(outcome); },
@@ -586,7 +587,7 @@ test("an observer failure after execution revokes admission and settles the resp
 	const responses: boolean[] = [];
 	const errors: Error[] = [];
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		await activate(server, [fixture], callbacks({
 			onToolEnd: () => { throw new Error("Fixture write failed"); },
@@ -613,7 +614,7 @@ test("MCP cancellation during beforeToolCall never starts the blocked execution"
 	const release = deferred();
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
-	const server = await createDirectMcpServer([fixture]);
+	const server = await createDirectMcpServer([fixture], antigravityAdapter);
 	try {
 		const client = rpc(server);
 		await activate(server, [fixture], callbacks({

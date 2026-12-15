@@ -334,7 +334,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 						if (synchronized) {
 							deps.chatStore.saveSideAntigravityResume(chatId, settledThread, undefined, synchronized);
 							const saved = deps.chatStore.getSideAntigravityResume(chatId, settledThread.id);
-							nativePublished = verifyAcpResumePrefix({ owner: nativeOwner, reference: saved, messages: sideNativeMessages(settledThread.messages, engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" });
+							nativePublished = verifyAcpResumePrefix({ provider: engine.model.provider, owner: nativeOwner, reference: saved, messages: sideNativeMessages(settledThread.messages, engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" });
 						}
 					} catch (error) { console.error(`[chat ${chatId}] could not publish native side reference`, error); }
 				}
@@ -353,7 +353,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 					// A settings/rewrite can invalidate a published ref during
 					// retirement. Preserve the actual answer even if settling
 					// its terminal error, atomically with the ref, also fails.
-					if (actualLast.error === undefined && !actualLast.stopped && (!nativePublished || !selectionStillCurrent(finalParent, engine) || !verifyAcpResumePrefix({ owner: nativeOwner, reference: deps.chatStore.getSideAntigravityResume(chatId, current.id), messages: sideNativeMessages(current.messages, engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }))) {
+					if (actualLast.error === undefined && !actualLast.stopped && (!nativePublished || !selectionStillCurrent(finalParent, engine) || !verifyAcpResumePrefix({ provider: engine.model.provider, owner: nativeOwner, reference: deps.chatStore.getSideAntigravityResume(chatId, current.id), messages: sideNativeMessages(current.messages, engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }))) {
 						terminal = withNativeSideSettlementError(current);
 						if (!saveNativeSideSettlementError(chatId, current, terminal)) {
 							const failures = unsavedSettlementErrors.get(chatId) ?? new Map<string, string>();

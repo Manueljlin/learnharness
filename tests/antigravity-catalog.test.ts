@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
-import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/acp/model-selection.ts";
+import { acpModelOption, selectAcpModel, type AcpSelectionClient } from "../src/agent/acp/model-selection.ts";
+import { antigravityAdapter } from "../src/agent/antigravity/adapter.ts";
 import { surveyAntigravityModels, antigravityModels, probeAntigravityModels, AntigravityCatalogRetirementError } from "../src/agent/antigravity/catalog.ts";
 import { assertAntigravityRuntime, inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
@@ -41,33 +42,33 @@ test("ACP model and effort selectors are separate; the selected model's effort o
 			? { configOptions: config("account-only-next", ["MEDIUM", "HIGH"]) }
 			: { configOptions: config("account-only-next", ["HIGH", "MEDIUM"]) };
 	});
-	await selectAntigravityModel(client, initial, "account-only-next", "xhigh");
+	await selectAcpModel(antigravityAdapter, client, initial, "account-only-next", "xhigh");
 	assert.deepEqual(calls.map(({ params }) => params), [
 		{ sessionId: "discovery", configId: "model", value: "account-only-next" },
 		{ sessionId: "discovery", configId: "thinking-config", value: "HIGH" },
 	]);
-	await assert.rejects(selectAntigravityModel(client, initial, "gemini-4-neon-low", "low"), /not advertised/);
+	await assert.rejects(selectAcpModel(antigravityAdapter, client, initial, "gemini-4-neon-low", "low"), /not advertised/);
 	assert.equal(calls.length, 2, "never try a fabricated model id");
 });
 
 test("selection requires confirmation and respects the actual advertised legacy IDs", async () => {
 	const { client, calls } = fixtureClient(() => ({}));
-	await assert.rejects(selectAntigravityModel(client, initial, "account-only-next", "high"), /did not confirm/);
-	await assert.rejects(selectAntigravityModel(client, initial, "gemini-4-neon", "high"), /did not confirm/);
+	await assert.rejects(selectAcpModel(antigravityAdapter, client, initial, "account-only-next", "high"), /did not confirm/);
+	await assert.rejects(selectAcpModel(antigravityAdapter, client, initial, "gemini-4-neon", "high"), /did not confirm/);
 	const legacy = { sessionId: "legacy", models: { currentModelId: "exact-a", availableModels: [{ modelId: "exact-a" }, { modelId: "exact-b" }] } };
-	await selectAntigravityModel(client, legacy, "exact-b", "high");
+	await selectAcpModel(antigravityAdapter, client, legacy, "exact-b", "high");
 	assert.deepEqual(calls.at(-1), { method: "session/set_model", params: { sessionId: "legacy", modelId: "exact-b" } });
-	await assert.rejects(selectAntigravityModel(client, legacy, "exact-a-high", "high"), /not advertised/);
+	await assert.rejects(selectAcpModel(antigravityAdapter, client, legacy, "exact-a-high", "high"), /not advertised/);
 });
 
 test("an advertised permission mode must be confirmed as default before invoking the model", async () => {
 	const mode = { id: "mode", type: "select", currentValue: "yolo", options: [{ value: "yolo" }, { value: "default" }] };
 	const session = { ...initial, configOptions: [...initial.configOptions, mode] };
 	const { client, calls } = fixtureClient((_, params) => ({ configOptions: [...initial.configOptions, { ...mode, currentValue: params.value }] }));
-	await selectAntigravityModel(client, session, "gemini-4-neon", "low");
+	await selectAcpModel(antigravityAdapter, client, session, "gemini-4-neon", "low");
 	assert.deepEqual(calls.map(({ params }) => params), [{ sessionId: "discovery", configId: "mode", value: "default" }]);
 	const refused = fixtureClient(() => session);
-	await assert.rejects(selectAntigravityModel(refused.client, session, "gemini-4-neon", "low"), /did not confirm its default permission mode/);
+	await assert.rejects(selectAcpModel(antigravityAdapter, refused.client, session, "gemini-4-neon", "low"), /did not confirm its default permission mode/);
 });
 
 test("survey reads grouped model offers without inference, exposing only each model's own confirmed thinking levels", async () => {
@@ -89,14 +90,14 @@ test("survey reads grouped model offers without inference, exposing only each mo
 
 test("the advertised current model and thinking option need no redundant selection", async () => {
 	const { client, calls } = fixtureClient(() => { throw new Error("Redundant selection"); });
-	await selectAntigravityModel(client, initial, "gemini-4-neon", "low");
-	await selectAntigravityModel(client, initial, "gemini-4-neon");
+	await selectAcpModel(antigravityAdapter, client, initial, "gemini-4-neon", "low");
+	await selectAcpModel(antigravityAdapter, client, initial, "gemini-4-neon");
 	assert.deepEqual(calls, []);
 });
 
 test("unsupported effort leaves a fixed model at its advertised default", async () => {
 	const { client, calls } = fixtureClient(() => ({ configOptions: config("fixed-model", ["adaptive"]) }));
-	await selectAntigravityModel(client, initial, "fixed-model", "high");
+	await selectAcpModel(antigravityAdapter, client, initial, "fixed-model", "high");
 	assert.equal(calls.length, 1);
 });
 

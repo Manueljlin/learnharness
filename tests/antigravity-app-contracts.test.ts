@@ -130,7 +130,7 @@ test("native teacher binds plugin question occurrence ledger before execution, c
 		canonical.push(newPlanBlockMessage("fixture-plan-init", {}));
 		const reference = commitLiveAcpSession(chatId, canonical);
 		assert(reference?.fingerprint.startsWith("v4:"), "only the actual ledger ACK is omitted from the synchronized prefix");
-		const verify = (messages: LhMessage[], owner = chatId, ref = reference) => verifyAcpResumePrefix({ owner, reference: ref, messages, modelId: engine.model.id, thinkingLevel: engine.level });
+		const verify = (messages: LhMessage[], owner = chatId, ref = reference) => verifyAcpResumePrefix({ provider: "antigravity", owner, reference: ref, messages, modelId: engine.model.id, thinkingLevel: engine.level });
 		assert(verify(canonical));
 		assert(!verify(canonical, "another-chat"));
 		for (const change of [{ questionId: "changed" }, { label: "changed" }, { contractVersion: 2 }, { input: { ...pending.input, payload: { privateReference: "edited" } } }]) {

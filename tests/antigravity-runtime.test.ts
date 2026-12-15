@@ -15,6 +15,7 @@ import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/acp/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/acp/acp-client.ts";
+import { antigravityAdapter } from "../src/agent/antigravity/adapter.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 
 
@@ -244,7 +245,7 @@ test("stable durable owner resumes across new runtime map scope without sharing 
 		assert.equal(commitLiveAcpSession(secondScope, saved), undefined, "stable owner does not share map authority");
 		const reference = commitLiveAcpSession(firstScope, saved);
 		assert.ok(reference);
-		const authority = { owner, reference, messages: saved, modelId: model.id, thinkingLevel: "off" as const };
+		const authority = { provider: "antigravity", owner, reference, messages: saved, modelId: model.id, thinkingLevel: "off" as const };
 		assert.equal(verifyAcpResumePrefix(authority), true);
 		for (const changed of [
 			{ owner: "wrong-owner" }, { modelId: "wrong-model" }, { thinkingLevel: "low" as const },
@@ -618,7 +619,7 @@ test("owned POSIX ACP group retirement waits for its worker", { skip: process.pl
 		worker.on('spawn', () => process.stdout.write(String(worker.pid) + '\\n'));
 	`], { detached: true, stdio: ["pipe", "pipe", "pipe"] });
 	const group = supervisor.pid!;
-	const client = new AcpClient(supervisor, undefined, true);
+	const client = new AcpClient(supervisor, antigravityAdapter.labels, undefined, true);
 	try {
 		const workerPid = Number(String((await once(supervisor.stdout, "data"))[0]).trim());
 		assert.ok(Number.isSafeInteger(workerPid) && workerPid > 0);

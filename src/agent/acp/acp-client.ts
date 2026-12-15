@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { AcpLabels } from "./adapter.ts";
 import { agyDiagnostic, agyDiagnosticEnabled } from "./diagnostics.ts";
 
 export type AcpContentBlock =
@@ -41,6 +42,7 @@ export class AcpClient {
 
 	constructor(
 		private readonly child: ChildProcessWithoutNullStreams,
+		private readonly labels: AcpLabels,
 		private allowPermission: AcpPermissionHandler = () => false,
 		ownsProcessGroup = false,
 	) {
@@ -53,14 +55,14 @@ export class AcpClient {
 		});
 		this.rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
 		this.rl.on("line", (line) => this.handleLine(line));
-		this.rl.on("close", () => this.handleClose(new Error("agy acp output closed")));
+		this.rl.on("close", () => this.handleClose(new Error(`${labels.process} output closed`)));
 		// Drain stderr; native sign-in diagnostics may contain authorization URLs.
 		child.stderr.resume();
 		child.on("error", (error) => this.handleClose(error));
 		child.stdin.on("error", (error) => this.handleClose(error));
 		child.stdout.on("error", (error) => this.handleClose(error));
 		child.on("close", (code, signal) => {
-			this.handleClose(new Error(`agy acp exited (${signal ?? `code ${code ?? "unknown"}`})`));
+			this.handleClose(new Error(`${labels.process} exited (${signal ?? `code ${code ?? "unknown"}`})`));
 		});
 	}
 
@@ -80,12 +82,12 @@ export class AcpClient {
 	}
 
 	request<T = unknown>(method: string, params?: Record<string, unknown>, options: AcpRequestOptions = {}): Promise<T> {
-		if (this.closed) return Promise.reject(new Error("agy acp connection is closed"));
+		if (this.closed) return Promise.reject(new Error(`${this.labels.process} connection is closed`));
 		if (options.signal?.aborted) return Promise.reject(new Error("Request was aborted"));
 		const id = this.nextId++;
 		return new Promise<T>((resolve, reject) => {
 			const timeoutMs = options.timeoutMs ?? (method === "session/prompt" ? 0 : 30_000);
-			const timer = timeoutMs > 0 ? setTimeout(() => fail(new Error(`agy acp ${method} timed out`)), timeoutMs) : undefined;
+			const timer = timeoutMs > 0 ? setTimeout(() => fail(new Error(`${this.labels.process} ${method} timed out`)), timeoutMs) : undefined;
 			const onAbort = () => fail(new Error("Request was aborted"));
 			const cleanup = () => {
 				clearTimeout(timer);
@@ -120,7 +122,7 @@ export class AcpClient {
 	 * advertised. A clean JSON-RPC acknowledgement precedes writer retirement. */
 	async closeSession(sessionId: string): Promise<void> {
 		const result = await this.request<unknown>("session/close", { sessionId }, { timeoutMs: 5_000 });
-		if (!result || typeof result !== "object" || Array.isArray(result) || Object.entries(result).some(([key, value]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value))) throw new Error("Antigravity did not acknowledge native session close");
+		if (!result || typeof result !== "object" || Array.isArray(result) || Object.entries(result).some(([key, value]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value))) throw new Error(`${this.labels.agent} did not acknowledge native session close`);
 	}
 
 	private groupAbsent(): boolean {
@@ -178,8 +180,8 @@ export class AcpClient {
 			const error = msg.error as { message?: string; code?: number } | undefined;
 			// Vendor errors may embed credentials, authorization URLs and local
 			// paths. Keep protocol operation and numeric code, never raw data.
-			if (error) entry.reject(new Error(`Antigravity rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`));
-			else if (Object.hasOwn(msg, "error") || !Object.hasOwn(msg, "result")) entry.reject(new Error(`Antigravity returned an invalid ACP response to ${entry.method}`));
+			if (error) entry.reject(new Error(`${this.labels.agent} rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`));
+			else if (Object.hasOwn(msg, "error") || !Object.hasOwn(msg, "result")) entry.reject(new Error(`${this.labels.agent} returned an invalid ACP response to ${entry.method}`));
 			else entry.resolve(msg.result);
 			return;
 		}
@@ -218,7 +220,7 @@ export class AcpClient {
 		this.rl.close();
 		try { this.child.stdin.end(); } catch { /* already closed */ }
 		this.signalProcess("SIGTERM");
-		for (const entry of this.pending.values()) entry.reject(error ?? new Error("agy acp connection closed"));
+		for (const entry of this.pending.values()) entry.reject(error ?? new Error(`${this.labels.process} connection closed`));
 		for (const listener of this.closeListeners) listener(error);
 		this.closeListeners.clear();
 		this.updateListeners.clear();
