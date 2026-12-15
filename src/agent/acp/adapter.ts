@@ -30,6 +30,9 @@ export interface AcpAgentAdapter {
 	readonly sessionArgs: readonly string[];
 	/** Arguments for prompt-free model catalog discovery. */
 	readonly catalogArgs: readonly string[];
+	/** How the host's system prompt reaches the agent: through `sessionMeta`, or
+	 * as a marked first prompt block on a new session and whenever it changes. */
+	readonly systemPromptDelivery: "meta" | "prompt";
 	/** Permission mode value the runtime selects when the agent offers a mode option. */
 	readonly permissionModeValue: string;
 	/** Fresh opt-in and installation check for launching the native CLI. */

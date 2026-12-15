@@ -180,6 +180,9 @@ function projectionFingerprint(chatId: string, sessionId: string, config: Resume
 	const annotations = annotatedBindings(messages);
 	return `v${annotations.length ? 4 : 3}:${promptHash}:${toolsHash}:${resumeBinding(chatId, sessionId, config, messages, promptHash, toolsHash, annotations)}`;
 }
+function savedPromptHash(ref: AntigravityResumeReference | undefined): string | undefined {
+	return ref ? /^v[34]:([a-f0-9]{64}):/.exec(ref.fingerprint)?.[1] : undefined;
+}
 function fingerprintMatches(chatId: string, ref: AntigravityResumeReference, config: ResumeConfig, prefix: readonly AgentMessage[]): boolean {
 	let annotations: unknown[];
 	try { annotations = annotatedBindings(prefix); } catch { return false; }
@@ -788,7 +791,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error(`${labels.agent} does not advertise native session resume`);
 					const canCloseSession = isRecord(initialized.agentCapabilities?.sessionCapabilities?.close);
 					if (chatId && !canCloseSession) throw new Error(`${labels.agent} does not advertise native session close required for resume`);
-					const meta = adapter.sessionMeta({ systemPrompt, mcpServerName: mcp ? ACP_MCP_SERVER_NAME : undefined });
+					const meta = adapter.sessionMeta({ systemPrompt: adapter.systemPromptDelivery === "meta" ? systemPrompt : "", mcpServerName: mcp ? ACP_MCP_SERVER_NAME : undefined });
 					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(meta ? { _meta: meta } : {}) };
 					let created: { sessionId?: string };
 					if (target) {
@@ -818,6 +821,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					throw error;
 				}
 			};
+			let resumed = !!resumeBlocks;
 			try {
 				live = await openSession(resumeBlocks ? resumeRef : undefined);
 			} catch (error) {
@@ -825,7 +829,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// back. New process, fresh bearer, at most one prompt dispatch.
 				if (!handoff || !(error instanceof NativeResumeUnavailable) || signal.aborted) throw error;
 				blocks = freshBlocks();
+				resumed = false;
 				live = await openSession();
+			}
+			// Agents without a system-prompt channel receive the host instructions
+			// as a marked first block, again only when they change on resume.
+			if (adapter.systemPromptDelivery === "prompt" && systemPrompt && (!resumed || savedPromptHash(resumeRef) !== hash(systemPrompt))) {
+				blocks = [{ type: "text", text: `<learnharness-instructions>\n${systemPrompt}\n</learnharness-instructions>` }, ...blocks];
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());

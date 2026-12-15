@@ -25,6 +25,7 @@ export const antigravityAdapter: AcpAgentAdapter = {
 	sessionArgs: ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session"],
 	catalogArgs: ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"],
 	permissionModeValue: "default",
+	systemPromptDelivery: "meta",
 	runtimeAllowed: () => antigravityRuntimeAllowed(),
 	spawn(args, options) {
 		if (!antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);

@@ -34,6 +34,7 @@ function fakeAdapter(overrides: Partial<AcpAgentAdapter> = {}): AcpAgentAdapter 
 		sessionArgs: ["serve", "--fake"],
 		catalogArgs: ["serve", "--catalog"],
 		permissionModeValue: "ask",
+		systemPromptDelivery: "meta",
 		runtimeAllowed: () => true,
 		spawn: () => { throw new Error("tests inject runAcp"); },
 		catalogEnv: () => ({ ...process.env }),
@@ -192,4 +193,18 @@ test("a pose error only blocks the same provider's pose", () => {
 	assert.equal(nativePoseBlocked(pose, [{ ...error, provider: "openai" } as LhMessage]), false);
 	assert.equal(nativePoseBlocked(pose, [{ ...error, errorMessage: "unrelated" } as LhMessage]), false);
 	assert.equal(nativePoseBlocked(assistant("p1", "openai"), [error]), false);
+});
+
+test("prompt delivery sends the system prompt as a marked first block, not session _meta", { timeout: 5000 }, async () => {
+	const seen: string[] = [];
+	const adapter = fakeAdapter({ systemPromptDelivery: "prompt", sessionMeta: ({ systemPrompt }) => { seen.push(systemPrompt); return undefined; } });
+	const fixture = fakeProcess((respond, update) => {
+		update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+		respond({ stopReason: "end_turn" });
+	});
+	await frontend(adapter, fixture.run, "Be a tutor").prompt("hello");
+	assert.deepEqual(seen, [""]);
+	const blocks = fixture.observed.find(request => request.method === "session/prompt")?.params?.prompt as Array<{ type: string; text?: string }>;
+	assert.equal(blocks[0]?.text, "<learnharness-instructions>\nBe a tutor\n</learnharness-instructions>");
+	assert.ok(blocks.slice(1).some(block => block.text?.includes("hello")));
 });
